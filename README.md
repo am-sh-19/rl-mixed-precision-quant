@@ -49,7 +49,7 @@ docs/              proposal and WORKSTREAMS.md
 
 See [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md): three blocks (quantization engine, search, evaluation and poster), the shared contract, open decisions, the day-by-day plan to the Dec 2 poster, and the rubric map.
 
-**Working with coding agents.** [AGENTS.md](AGENTS.md) is the workflow every agent follows (Claude Code reads it through `CLAUDE.md`; Codex and Cursor read it directly): claim, plan, implement, verify, simplify, independent review, grader gate, PR with a session summary. CI runs lint, tests and a stub smoke run on every PR. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the system diagram.
+**Working with coding agents.** [AGENTS.md](AGENTS.md) is the workflow every agent follows (Claude Code reads it through `CLAUDE.md`; Codex and Cursor read it directly): claim, plan, implement, verify, simplify, independent review, grader gate, push with a session summary. Anyone can push to `main` without approval; CI runs lint, tests and a stub smoke run on every push. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the system diagram.
 
 **Claim before you code.** Every task is a GitHub issue. Before starting one, assign yourself (or comment `Claiming, <name>`) and write your name in the Owner column in WORKSTREAMS.md. If an issue is already claimed, ask in the issue instead of starting in parallel. Whoever picks up the first task: ask the other two to do the same. Full rules in [Claiming work](docs/WORKSTREAMS.md#claiming-work-read-before-starting-anything).
 
@@ -59,7 +59,7 @@ Rules that keep three people unblocked:
 - Every evaluated config goes to `results/runs.jsonl` through `log_result`. Figures read nothing else.
 - Stub numbers never go on the poster. `make_figures.py` enforces this.
 - The WikiText-2 test split is held out. Evaluate only final selected configs on it.
-- Small PRs into `main`; the other two review any change to `config.py`, `memory.py` or `evaluator.py`.
+- Push to `main` directly, no approval needed. Pull first. Flag changes to `config.py`, `memory.py` or `evaluator.py` to the other two (a PR is the easiest way).
 
 ## References
 

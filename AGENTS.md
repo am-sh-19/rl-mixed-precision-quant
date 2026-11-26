@@ -21,15 +21,15 @@ uv venv && uv pip install -e ".[dev]"          # add ,model,rl for torch work
 
 1. **Claim.** The issue must be assigned to, or claimed by, the human you work for. If someone else claimed it, stop and tell your human.
 2. **Plan.** Restate the issue's "done when", list files you will touch, and get your human's OK before writing code. If the plan touches `config.py`, `memory.py` or `evaluator.py`, stop: that is a contract change and needs the other two teammates.
-3. **Implement** on a branch named after the issue (`a1-perplexity`, `b4-ppo`). Conventional commits: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `exp:` (experiment runs/results).
+3. **Implement.** Work on `main` or on a branch named after the issue (`a1-perplexity`, `b4-ppo`). `git pull --rebase` before you start and before you push. Conventional commits: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `exp:` (experiment runs/results).
 4. **Verify.** Run ruff and pytest after every change. New code needs tests; numerical code needs the sanity checks below. Then run the stub smoke command.
 5. **Simplify.** Before pushing, run `/simplify` (Claude Code) or an equivalent pass: remove dead code, duplicated logic and needless abstraction. Right-size it: on diffs under ~50 lines a quick self-review is enough.
 6. **Independent review.** A fresh agent with no memory of the implementation reviews the diff cold: `/code-review` (Claude Code), `/review` (gstack) or `codex review`. Give it the issue and the diff, not your conclusions. Fix what it confirms.
 7. **Grader gate.** For any change that produces results or changes the method, spawn one adversarial agent that role-plays a 6.5940 grader and a NeurIPS reviewer. It attacks the change on technical soundness (test-split leakage, unmatched budgets or calibration data, memory accounting that does not match the code), evaluation (seeds, baseline fairness, matched evaluation counts), and claims vs evidence. Output at most 5 findings ranked by grade risk, each with a concrete fix. Merge only when no finding would cost rubric points.
-8. **PR** with `Closes #<issue>` and the session summary below. One teammate approves; contract files need both.
+8. **Push.** Anyone can push to `main` directly; no approval needed. Put `Closes #<issue>` and the session summary below in the commit message body. For contract-file changes, open a PR and tag the other two so they see it.
 9. **Update `docs/ARCHITECTURE.md`** whenever a module, data flow or interface changes.
 
-## Session summary (goes in the PR description)
+## Session summary (goes in the commit message body or PR description)
 
 For each major code block written:
 - **Why it works:** the intuition, in two or three sentences.
@@ -57,6 +57,6 @@ For each major code block written:
 ## Never
 
 - Commit model weights, checkpoints, datasets, API keys or Colab tokens (`.gitignore` covers the usual paths; check `git status` anyway).
-- Push directly to `main`. Open a PR.
+- Force-push or rewrite history on `main` (GitHub blocks it). Push red CI and leave it: fix or revert the same day.
 - Download TinyLlama or datasets into the repo directory. Use the Hugging Face cache.
 - Silently change the action grid, budgets, splits or memory accounting. Those are team decisions with issues (`decision` label).

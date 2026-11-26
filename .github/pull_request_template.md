@@ -3,7 +3,7 @@ Closes #
 ## What changed
 
 ## Session summary
-<!-- One block per major piece of code. See AGENTS.md. -->
+<!-- PRs are optional: direct pushes to main are allowed. Use one when you want eyes on a change. See AGENTS.md. -->
 - **Why it works:**
 - **How it could break:**
 - **Simplify:**
