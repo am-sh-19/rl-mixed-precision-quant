@@ -7,7 +7,7 @@ Three parallel blocks, one per person. Each block can start today against the st
 GitHub issues are the source of truth for who is doing what. The goal is that no two of us ever build the same thing.
 
 1. **Before you start a task, claim its issue.** Assign yourself, or comment `Claiming, <your name>` if you are not yet a collaborator.
-2. **Write your name in the Owner column** of the task table below, in the same PR as your first commit or as its own one-line commit.
+2. **Write your name in the Owner column** of the task table below, in your first commit for that task, or as its own one-line commit.
 3. **Check before you start.** If an issue already has an assignee or a claim comment, it is taken. Ask in the issue before touching it.
 4. **Link your work.** Push straight to `main` (no approval needed) and put `Closes #<issue>` in the commit message so the issue closes itself.
 5. **Blocked or dropping a task?** Say so in the issue and remove your name, so someone else can pick it up.
