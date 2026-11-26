@@ -2,7 +2,18 @@
 
 Three parallel blocks, one per person. Each block can start today against the stub evaluator; the only hard dependency is that B and C swap in A's real evaluator on **Mon Nov 30**.
 
-Claim a block by assigning yourself the matching GitHub issues (labels `ws-A`, `ws-B`, `ws-C`).
+## Claiming work (read before starting anything)
+
+GitHub issues are the source of truth for who is doing what. The goal is that no two of us ever build the same thing.
+
+1. **Before you start a task, claim its issue.** Assign yourself, or comment `Claiming, <your name>` if you are not yet a collaborator.
+2. **Write your name in the Owner column** of the task table below, in the same PR as your first commit or as its own one-line commit.
+3. **Check before you start.** If an issue already has an assignee or a claim comment, it is taken. Ask in the issue before touching it.
+4. **Link your work.** Branch as `a1-perplexity`, `b4-ppo` etc., and put `Closes #<issue>` in the PR description.
+5. **Blocked or dropping a task?** Say so in the issue and remove your name, so someone else can pick it up.
+6. **New work that is not in an issue?** Open an issue first, then claim it.
+
+Whoever picks up the first task: post in the group chat asking Steph and Taylor to claim their tasks the same way, and point them to this section.
 
 | Block | Owner | Scope | Poster sections owned |
 |---|---|---|---|
@@ -27,41 +38,41 @@ Change the contract only by PR with the other two reviewing.
 
 Critical path. B and C are blocked on A5 for real numbers.
 
-| # | Task | Done when | Target |
-|---|---|---|---|
-| A1 | Load TinyLlama; WikiText-2 ppl harness (`eval/perplexity.py`); FP16 baseline | FP16 val and test ppl logged as `method=fp16` | Fri 11/27 |
-| A2 | Uniform W4A4 fake quant (`quant/fake_quant.py`) | `uniform_w4a4` ppl logged; time per val_subset eval measured on Colab | Fri 11/27 |
-| A3 | FP16 salient weight-channel path (`quant/qlinear.py`) | ppl drops as `weight_frac` rises, uniform across layers | Sat 11/28 |
-| A4 | FP16 activation-outlier path | ppl drops as `act_frac` rises, uniform across layers | Sun 11/29 |
-| A5 | `TorchEvaluator` wiring `apply_config` + ppl | `run_search.py --evaluator torch --method static` runs | Sun 11/29 |
-| A6 | Calibration stats on 128 x 512 C4 seqs (`calib/salience.py`) | `results/salience_tinyllama.json` committed | Sun 11/29 |
+| # | Task | Owner | Done when | Target |
+|---|---|---|---|---|
+| A1 | Load TinyLlama; WikiText-2 ppl harness (`eval/perplexity.py`); FP16 baseline | _unclaimed_ | FP16 val and test ppl logged as `method=fp16` | Fri 11/27 |
+| A2 | Uniform W4A4 fake quant (`quant/fake_quant.py`) | _unclaimed_ | `uniform_w4a4` ppl logged; time per val_subset eval measured on Colab | Fri 11/27 |
+| A3 | FP16 salient weight-channel path (`quant/qlinear.py`) | _unclaimed_ | ppl drops as `weight_frac` rises, uniform across layers | Sat 11/28 |
+| A4 | FP16 activation-outlier path | _unclaimed_ | ppl drops as `act_frac` rises, uniform across layers | Sun 11/29 |
+| A5 | `TorchEvaluator` wiring `apply_config` + ppl | _unclaimed_ | `run_search.py --evaluator torch --method static` runs | Sun 11/29 |
+| A6 | Calibration stats on 128 x 512 C4 seqs (`calib/salience.py`) | _unclaimed_ | `results/salience_tinyllama.json` committed | Sun 11/29 |
 
 Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs chat), **A-2** memory accounting in `memory.py` (especially how activation-path bytes count against the budget), **A-3** whether protected channels are removed from the 4-bit path or added as a correction, **A-4** size of `val_subset` (sets how many configs the search can afford).
 
 ## Block B: Search
 
-| # | Task | Done when | Target |
-|---|---|---|---|
-| B1 | Review `rl/env.py` state, action, clipping, reward | Env tests pass; reward and state documented on poster | Fri 11/27 |
-| B2 | Static-saliency baseline (`baselines/search.py`, greedy implemented) | Confirmed or replaced; definition written for the poster | Fri 11/27 |
-| B3 | Random valid baseline (implemented) | Number of trials matched to RL's evaluation count | Sat 11/28 |
-| B4 | MaskablePPO training (`rl/train_ppo.py`) | RL beats random on the stub at 5% budget | Sun 11/29 |
-| B5 | Controller: config cache by `cfg.key()`, checkpoint/resume, retry, promote top-k to full val | A Colab disconnect does not lose a run | Sun 11/29 |
-| B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | Real rows in `runs.jsonl` | Mon 11/30 |
-| B7 | Ablations: RL weights-only, RL activations-only | After poster | Dec 4-10 |
+| # | Task | Owner | Done when | Target |
+|---|---|---|---|---|
+| B1 | Review `rl/env.py` state, action, clipping, reward | _unclaimed_ | Env tests pass; reward and state documented on poster | Fri 11/27 |
+| B2 | Static-saliency baseline (`baselines/search.py`, greedy implemented) | _unclaimed_ | Confirmed or replaced; definition written for the poster | Fri 11/27 |
+| B3 | Random valid baseline (implemented) | _unclaimed_ | Number of trials matched to RL's evaluation count | Sat 11/28 |
+| B4 | MaskablePPO training (`rl/train_ppo.py`) | _unclaimed_ | RL beats random on the stub at 5% budget | Sun 11/29 |
+| B5 | Controller: config cache by `cfg.key()`, checkpoint/resume, retry, promote top-k to full val | _unclaimed_ | A Colab disconnect does not lose a run | Sun 11/29 |
+| B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | _unclaimed_ | Real rows in `runs.jsonl` | Mon 11/30 |
+| B7 | Ablations: RL weights-only, RL activations-only | _unclaimed_ | After poster | Dec 4-10 |
 
 Decisions: **B-1** one action per block vs per linear, **B-2** latency weight in the reward, **B-3** definition of static saliency.
 
 ## Block C: Evaluation and poster
 
-| # | Task | Done when | Target |
-|---|---|---|---|
-| C1 | Poster build (`poster/poster.tex`), fill motivation, method text, experimental design from the proposal | Compiles to PDF with literal placeholders where results go | Fri 11/27 |
-| C2 | HellaSwag via lm-eval-harness (`eval/hellaswag.py`) | FP16 HellaSwag logged | Sun 11/29 |
-| C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
-| C4 | Figures (`scripts/make_figures.py`) | Main results figure from real rows | Mon 11/30 |
-| C5 | Method figures with A and B (two exception paths, RL loop) | In the poster | Sat 11/28 |
-| C6 | Content freeze, export PDF, submit to Canvas | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
+| # | Task | Owner | Done when | Target |
+|---|---|---|---|---|
+| C1 | Poster build (`poster/poster.tex`), fill motivation, method text, experimental design from the proposal | _unclaimed_ | Compiles to PDF with literal placeholders where results go | Fri 11/27 |
+| C2 | HellaSwag via lm-eval-harness (`eval/hellaswag.py`) | _unclaimed_ | FP16 HellaSwag logged | Sun 11/29 |
+| C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | _unclaimed_ | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
+| C4 | Figures (`scripts/make_figures.py`) | _unclaimed_ | Main results figure from real rows | Mon 11/30 |
+| C5 | Method figures with A and B (two exception paths, RL loop) | _unclaimed_ | In the poster | Sat 11/28 |
+| C6 | Content freeze, export PDF, submit to Canvas | _unclaimed_ | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
 
 Figure note for C4: every method spends close to the full budget, so a scatter of ppl vs exception memory collapses into one column (the stub run shows it). The main figure should be a dot plot of ppl by method at each budget, with uniform W4A4 and FP16 as reference lines.
 
