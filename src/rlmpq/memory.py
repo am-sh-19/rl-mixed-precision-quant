@@ -10,6 +10,7 @@ Assumptions (DECISION A-2, A to confirm or change before the poster freeze):
   counted at a reference context of REF_TOKENS tokens, batch 1. This is runtime
   memory, converted to bytes so both paths share one budget.
 """
+
 from __future__ import annotations
 
 from .config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, ModelSpec, QuantConfig

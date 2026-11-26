@@ -5,6 +5,7 @@ built and tested before the real quantizer exists. Every result it produces is
 tagged evaluator="stub", and scripts/make_figures.py refuses to plot those
 without --allow-stub. Stub numbers must never appear on the poster.
 """
+
 from __future__ import annotations
 
 import json
@@ -46,7 +47,7 @@ class SalienceStats:
 class EvalResult:
     ppl: float
     exception_bytes: float
-    latency_ms: float | None = None      # fixed-prompt latency, C's harness
+    latency_ms: float | None = None  # fixed-prompt latency, C's harness
     peak_mem_bytes: int | None = None
     extra: dict = field(default_factory=dict)
 
@@ -64,8 +65,14 @@ class StubEvaluator:
 
     name = "stub"
 
-    def __init__(self, seed: int = 0, spec: ModelSpec = TINYLLAMA,
-                 fp16_ppl: float = 8.0, w4a4_ppl: float = 30.0, noise: float = 0.02):
+    def __init__(
+        self,
+        seed: int = 0,
+        spec: ModelSpec = TINYLLAMA,
+        fp16_ppl: float = 8.0,
+        w4a4_ppl: float = 30.0,
+        noise: float = 0.02,
+    ):
         self.spec = spec
         self.fp16_ppl, self.w4a4_ppl, self.noise = fp16_ppl, w4a4_ppl, noise
         rng = np.random.default_rng(seed)
@@ -87,7 +94,7 @@ class StubEvaluator:
             raise ValueError(split)
         self.calls += 1
         damage, total = 0.0, 0.0
-        for alloc, ws, as_ in zip(cfg.allocs, self._w_sens, self._a_sens):
+        for alloc, ws, as_ in zip(cfg.allocs, self._w_sens, self._a_sens, strict=True):
             w_left = 1 - 0.6 * (1 - math.exp(-alloc.weight_frac / 0.01))
             a_left = 1 - 0.6 * (1 - math.exp(-alloc.act_frac / 0.01))
             damage += ws * w_left + as_ * a_left

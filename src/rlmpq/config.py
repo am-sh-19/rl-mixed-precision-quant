@@ -4,6 +4,7 @@ Everything the quantizer (A), the search (B) and the evaluation/poster (C)
 pass between each other is defined here: the model shape, the per-layer
 allocation, the action grid and the budgets.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -90,8 +91,9 @@ class QuantConfig:
             raise ValueError(f"need {self.model.n_layers} allocs, got {len(self.allocs)}")
 
     @classmethod
-    def uniform(cls, budget_frac: float, weight_frac: float = 0.0, act_frac: float = 0.0,
-                model: ModelSpec = TINYLLAMA) -> "QuantConfig":
+    def uniform(
+        cls, budget_frac: float, weight_frac: float = 0.0, act_frac: float = 0.0, model: ModelSpec = TINYLLAMA
+    ) -> "QuantConfig":
         return cls(budget_frac, [LayerAlloc(weight_frac, act_frac)] * model.n_layers, model)
 
     def to_dict(self) -> dict:

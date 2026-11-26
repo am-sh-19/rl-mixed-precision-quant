@@ -9,7 +9,7 @@ dependencies = ["numpy", "gymnasium>=0.29", "matplotlib"]
 # Real model work (Colab or Mac with MPS). Install with: uv pip install -e ".[model,rl,dev]"
 model = ["torch>=2.2", "transformers>=4.40", "datasets", "accelerate", "lm-eval>=0.4"]
 rl = ["stable-baselines3>=2.3", "sb3-contrib>=2.3"]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -20,3 +20,11 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E741"]  # `l` for layer index is the convention in this codebase

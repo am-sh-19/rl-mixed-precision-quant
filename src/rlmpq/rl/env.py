@@ -7,6 +7,7 @@ Infeasible actions are clipped to the costliest feasible action that does not
 exceed the chosen fractions (AMC-style), and `action_masks()` is exposed for
 MaskablePPO. Reward arrives only at the last block.
 """
+
 from __future__ import annotations
 
 import math
@@ -15,14 +16,15 @@ import gymnasium as gym
 import numpy as np
 
 from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
-from ..evaluator import Evaluator, EvalResult
+from ..evaluator import EvalResult, Evaluator
 from ..memory import budget_bytes, layer_exception_bytes
 
 ACTIONS: list[tuple[float, float]] = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
 
 
-def reward_fn(res: EvalResult, ref_ppl: float, ref_latency_ms: float | None,
-              latency_weight: float = 0.1) -> float:
+def reward_fn(
+    res: EvalResult, ref_ppl: float, ref_latency_ms: float | None, latency_weight: float = 0.1
+) -> float:
     """Higher is better. log-ppl improvement over uniform W4A4, minus a latency penalty.
 
     DECISION B-2 (B to tune): latency_weight. Set to 0 if latency is noisy on Colab.
@@ -55,15 +57,18 @@ class AllocationEnv(gym.Env):
         n = self.spec.n_layers
         l = min(self.layer, n - 1)
         prev = self.allocs[-1] if self.allocs else LayerAlloc()
-        return np.array([
-            l / (n - 1),
-            1.0,  # layer size; every TinyLlama block is identical, kept for other models
-            self.w_sal[l],
-            self.a_sal[l],
-            prev.weight_frac / max(WEIGHT_FRAC_GRID),
-            prev.act_frac / max(ACT_FRAC_GRID),
-            self.remaining / self.budget,
-        ], dtype=np.float32)
+        return np.array(
+            [
+                l / (n - 1),
+                1.0,  # layer size; every TinyLlama block is identical, kept for other models
+                self.w_sal[l],
+                self.a_sal[l],
+                prev.weight_frac / max(WEIGHT_FRAC_GRID),
+                prev.act_frac / max(ACT_FRAC_GRID),
+                self.remaining / self.budget,
+            ],
+            dtype=np.float32,
+        )
 
     def action_masks(self) -> np.ndarray:
         return self.costs <= self.remaining + 1e-6
@@ -72,8 +77,11 @@ class AllocationEnv(gym.Env):
         if self.costs[idx] <= self.remaining + 1e-6:
             return idx
         w0, a0 = ACTIONS[idx]
-        ok = [i for i, (w, a) in enumerate(ACTIONS)
-              if w <= w0 and a <= a0 and self.costs[i] <= self.remaining + 1e-6]
+        ok = [
+            i
+            for i, (w, a) in enumerate(ACTIONS)
+            if w <= w0 and a <= a0 and self.costs[i] <= self.remaining + 1e-6
+        ]
         return max(ok, key=lambda i: self.costs[i])  # (0, 0) costs 0, so ok is never empty
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):

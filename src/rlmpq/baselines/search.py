@@ -1,4 +1,5 @@
 """Static-saliency and random baselines (owner: B). Same budget and evaluator as RL."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -29,8 +30,10 @@ def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
         best, best_val = None, 0.0
         for l in range(spec.n_layers):
             here = _cost(spec, WEIGHT_FRAC_GRID[wi[l]], ACT_FRAC_GRID[ai[l]])
-            for path, idx, grid, s in (("w", wi[l], WEIGHT_FRAC_GRID, sal.weight[l]),
-                                       ("a", ai[l], ACT_FRAC_GRID, sal.act[l])):
+            for path, idx, grid, s in (
+                ("w", wi[l], WEIGHT_FRAC_GRID, sal.weight[l]),
+                ("a", ai[l], ACT_FRAC_GRID, sal.act[l]),
+            ):
                 if idx + 1 >= len(grid):
                     continue
                 nw = WEIGHT_FRAC_GRID[wi[l] + (path == "w")]
@@ -49,7 +52,7 @@ def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
         else:
             ai[l] += 1
         remaining -= dc
-    allocs = [LayerAlloc(WEIGHT_FRAC_GRID[w], ACT_FRAC_GRID[a]) for w, a in zip(wi, ai)]
+    allocs = [LayerAlloc(WEIGHT_FRAC_GRID[w], ACT_FRAC_GRID[a]) for w, a in zip(wi, ai, strict=True)]
     return QuantConfig(budget_frac, allocs, meta={"method": "static"})
 
 

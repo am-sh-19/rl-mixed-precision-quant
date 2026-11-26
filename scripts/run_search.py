@@ -1,8 +1,9 @@
 """Run one search method at one budget and log every evaluated config.
 
-  python scripts/run_search.py --method static --budget 0.05 --evaluator stub
-  python scripts/run_search.py --method random --budget 0.10 --n 64 --seed 1 --evaluator torch
+python scripts/run_search.py --method static --budget 0.05 --evaluator stub
+python scripts/run_search.py --method random --budget 0.10 --n 64 --seed 1 --evaluator torch
 """
+
 import argparse
 import time
 
@@ -13,9 +14,19 @@ from rlmpq.results import RunRecord, log_result
 
 
 def rec(method, ev, budget, seed, cfg, res, split, **kw):
-    return RunRecord(method=method, evaluator=ev.name, budget_frac=budget, seed=seed, split=split,
-                     ppl=res.ppl, exception_bytes=res.exception_bytes, latency_ms=res.latency_ms,
-                     peak_mem_bytes=res.peak_mem_bytes, config=cfg.to_dict(), **kw)
+    return RunRecord(
+        method=method,
+        evaluator=ev.name,
+        budget_frac=budget,
+        seed=seed,
+        split=split,
+        ppl=res.ppl,
+        exception_bytes=res.exception_bytes,
+        latency_ms=res.latency_ms,
+        peak_mem_bytes=res.peak_mem_bytes,
+        config=cfg.to_dict(),
+        **kw,
+    )
 
 
 def main():
@@ -26,8 +37,12 @@ def main():
     p.add_argument("--n", type=int, default=64, help="configs to evaluate (random)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="results/runs.jsonl")
-    p.add_argument("--final-split", default="val", choices=["val", "test"],
-                   help="split for the selected config. Use test only for final numbers.")
+    p.add_argument(
+        "--final-split",
+        default="val",
+        choices=["val", "test"],
+        help="split for the selected config. Use test only for final numbers.",
+    )
     a = p.parse_args()
 
     ev = get_evaluator(a.evaluator)
@@ -45,10 +60,25 @@ def main():
     for c, r in trials:
         log_result(rec(a.method, ev, a.budget, a.seed, c, r, "val_subset"), a.out)
     final = ev.evaluate(cfg, split=a.final_split)
-    log_result(rec(a.method, ev, a.budget, a.seed, cfg, final, a.final_split, is_final=True,
-                   n_configs_evaluated=max(len(trials), 1), search_wall_s=wall), a.out)
-    print(f"{a.method} budget={a.budget} {a.final_split} ppl={final.ppl:.2f} "
-          f"exceptions={final.exception_bytes / 2**20:.1f} MiB evaluator={ev.name}")
+    log_result(
+        rec(
+            a.method,
+            ev,
+            a.budget,
+            a.seed,
+            cfg,
+            final,
+            a.final_split,
+            is_final=True,
+            n_configs_evaluated=max(len(trials), 1),
+            search_wall_s=wall,
+        ),
+        a.out,
+    )
+    print(
+        f"{a.method} budget={a.budget} {a.final_split} ppl={final.ppl:.2f} "
+        f"exceptions={final.exception_bytes / 2**20:.1f} MiB evaluator={ev.name}"
+    )
 
 
 if __name__ == "__main__":

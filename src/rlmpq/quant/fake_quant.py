@@ -3,6 +3,7 @@
 Fake quant = quantize then dequantize in FP16, so accuracy is exact and no kernel is needed.
 Latency from this path is NOT a deployment number; say so on the poster (C).
 """
+
 import torch
 
 

@@ -1,4 +1,5 @@
 """One JSON line per evaluated configuration. C's figures read only this file."""
+
 from __future__ import annotations
 
 import json
@@ -13,21 +14,21 @@ DEFAULT_PATH = Path("results/runs.jsonl")
 
 @dataclass
 class RunRecord:
-    method: str             # fp16 | uniform_w4a4 | static | random | rl_joint | rl_weight_only | rl_act_only
-    evaluator: str          # stub | torch. Figures drop stub rows by default.
+    method: str  # fp16 | uniform_w4a4 | static | random | rl_joint | rl_weight_only | rl_act_only
+    evaluator: str  # stub | torch. Figures drop stub rows by default.
     budget_frac: float
     seed: int
-    split: str              # val_subset | val | test
+    split: str  # val_subset | val | test
     ppl: float
     exception_bytes: float
-    config: dict            # QuantConfig.to_dict()
+    config: dict  # QuantConfig.to_dict()
     latency_ms: float | None = None
     tokens_per_s: float | None = None
     peak_mem_bytes: int | None = None
     hellaswag_acc: float | None = None
-    n_configs_evaluated: int | None = None   # search cost
-    search_wall_s: float | None = None       # search cost
-    is_final: bool = False                   # the config the method selected
+    n_configs_evaluated: int | None = None  # search cost
+    search_wall_s: float | None = None  # search cost
+    is_final: bool = False  # the config the method selected
     notes: str = ""
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     timestamp: float = field(default_factory=time.time)
@@ -36,8 +37,9 @@ class RunRecord:
 
 def _git_sha() -> str:
     try:
-        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"],
-                                       stderr=subprocess.DEVNULL, text=True).strip()
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL, text=True
+        ).strip()
     except Exception:
         return "unknown"
 

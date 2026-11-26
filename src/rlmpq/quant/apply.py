@@ -1,8 +1,8 @@
 """Apply a QuantConfig to a fresh FP16 model (owner: A, task A5)."""
+
 from torch import nn
 
 from ..config import QuantConfig
-from ..evaluator import SalienceStats
 
 
 def apply_config(fp16_model: nn.Module, cfg: QuantConfig, channel_scores: dict) -> nn.Module:

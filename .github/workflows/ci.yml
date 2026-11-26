@@ -1,0 +1,19 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv && uv pip install -e ".[dev]"
+      - run: .venv/bin/ruff check src scripts tests
+      - run: .venv/bin/ruff format --check src scripts tests
+      - run: .venv/bin/pytest -x --tb=short
+      - name: Stub smoke run
+        run: |
+          .venv/bin/python scripts/run_search.py --method static --budget 0.05 --out /tmp/runs.jsonl
+          .venv/bin/python scripts/run_search.py --method random --budget 0.05 --n 8 --out /tmp/runs.jsonl
