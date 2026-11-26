@@ -1,0 +1,103 @@
+# Workstreams
+
+Three parallel blocks, one per person. Each block can start today against the stub evaluator; the only hard dependency is that B and C swap in A's real evaluator on **Mon Nov 30**.
+
+Claim a block by assigning yourself the matching GitHub issues (labels `ws-A`, `ws-B`, `ws-C`).
+
+| Block | Owner | Scope | Poster sections owned |
+|---|---|---|---|
+| **A: Quantization engine** | _TBD_ | TinyLlama, W4A4 fake quant, both FP16 exception paths, calibration stats, real evaluator | Method: the two exception paths (figure) |
+| **B: Search** | _TBD_ | RL env, PPO, static and random baselines, controller | Method: RL formulation (figure) |
+| **C: Evaluation and poster** | _TBD_ | HellaSwag, latency and memory, figures, poster build, submission | Title, motivation, experimental design, results, next steps |
+
+## The contract
+
+Everything crosses the seam in [`src/rlmpq/config.py`](../src/rlmpq/config.py) and [`src/rlmpq/evaluator.py`](../src/rlmpq/evaluator.py):
+
+- `QuantConfig`: budget plus one `LayerAlloc(weight_frac, act_frac)` per decoder block (22).
+- `Evaluator.evaluate(cfg, split) -> EvalResult(ppl, exception_bytes, latency_ms, ...)`.
+- `Evaluator.salience() -> SalienceStats` (per-layer weight and activation salience).
+- `results/runs.jsonl`: one `RunRecord` per evaluated config. Figures read only this.
+
+`StubEvaluator` returns synthetic numbers with the same interface. Stub rows are tagged and `make_figures.py` refuses them unless `--allow-stub`, which also watermarks the output. Stub numbers never go on the poster.
+
+Change the contract only by PR with the other two reviewing.
+
+## Block A: Quantization engine
+
+Critical path. B and C are blocked on A5 for real numbers.
+
+| # | Task | Done when | Target |
+|---|---|---|---|
+| A1 | Load TinyLlama; WikiText-2 ppl harness (`eval/perplexity.py`); FP16 baseline | FP16 val and test ppl logged as `method=fp16` | Fri 11/27 |
+| A2 | Uniform W4A4 fake quant (`quant/fake_quant.py`) | `uniform_w4a4` ppl logged; time per val_subset eval measured on Colab | Fri 11/27 |
+| A3 | FP16 salient weight-channel path (`quant/qlinear.py`) | ppl drops as `weight_frac` rises, uniform across layers | Sat 11/28 |
+| A4 | FP16 activation-outlier path | ppl drops as `act_frac` rises, uniform across layers | Sun 11/29 |
+| A5 | `TorchEvaluator` wiring `apply_config` + ppl | `run_search.py --evaluator torch --method static` runs | Sun 11/29 |
+| A6 | Calibration stats on 128 x 512 C4 seqs (`calib/salience.py`) | `results/salience_tinyllama.json` committed | Sun 11/29 |
+
+Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs chat), **A-2** memory accounting in `memory.py` (especially how activation-path bytes count against the budget), **A-3** whether protected channels are removed from the 4-bit path or added as a correction, **A-4** size of `val_subset` (sets how many configs the search can afford).
+
+## Block B: Search
+
+| # | Task | Done when | Target |
+|---|---|---|---|
+| B1 | Review `rl/env.py` state, action, clipping, reward | Env tests pass; reward and state documented on poster | Fri 11/27 |
+| B2 | Static-saliency baseline (`baselines/search.py`, greedy implemented) | Confirmed or replaced; definition written for the poster | Fri 11/27 |
+| B3 | Random valid baseline (implemented) | Number of trials matched to RL's evaluation count | Sat 11/28 |
+| B4 | MaskablePPO training (`rl/train_ppo.py`) | RL beats random on the stub at 5% budget | Sun 11/29 |
+| B5 | Controller: config cache by `cfg.key()`, checkpoint/resume, retry, promote top-k to full val | A Colab disconnect does not lose a run | Sun 11/29 |
+| B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | Real rows in `runs.jsonl` | Mon 11/30 |
+| B7 | Ablations: RL weights-only, RL activations-only | After poster | Dec 4-10 |
+
+Decisions: **B-1** one action per block vs per linear, **B-2** latency weight in the reward, **B-3** definition of static saliency.
+
+## Block C: Evaluation and poster
+
+| # | Task | Done when | Target |
+|---|---|---|---|
+| C1 | Poster build (`poster/poster.tex`), fill motivation, method text, experimental design from the proposal | Compiles to PDF with literal placeholders where results go | Fri 11/27 |
+| C2 | HellaSwag via lm-eval-harness (`eval/hellaswag.py`) | FP16 HellaSwag logged | Sun 11/29 |
+| C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
+| C4 | Figures (`scripts/make_figures.py`) | Main results figure from real rows | Mon 11/30 |
+| C5 | Method figures with A and B (two exception paths, RL loop) | In the poster | Sat 11/28 |
+| C6 | Content freeze, export PDF, submit to Canvas | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
+
+Figure note for C4: every method spends close to the full budget, so a scatter of ppl vs exception memory collapses into one column (the stub run shows it). The main figure should be a dot plot of ppl by method at each budget, with uniform W4A4 and FP16 as reference lines.
+
+## Timeline
+
+Today is Thu 11/26 (Thanksgiving). The proposal's dates assumed work started 11/18, so this compresses its first four milestones into five days.
+
+| Date | A | B | C |
+|---|---|---|---|
+| Fri 11/27 | A1, A2 | B1, B2 | C1 |
+| Sat 11/28 | A3 | B3, B4 | C5 |
+| Sun 11/29 | A4, A5, A6 | B4, B5 | C2, C3 |
+| Mon 11/30 | Support integration | B6 | C4. **Content freeze 9pm** |
+| Tue 12/1 | Review | Review | Export, submit PDF |
+| Wed 12/2 | | | Canvas deadline 23:59 |
+| Dec 3-13 | Full runs, ablations, final report (due Dec 13 23:59) | | |
+
+## What counts as "early findings" for the poster
+
+Aim for under 20% of the final result set, all from the real evaluator:
+
+1. FP16 vs uniform W4A4 perplexity: the size of the gap we are trying to close.
+2. Each exception path alone at a uniform allocation: evidence that both paths help.
+3. Static saliency vs random at 5% budget.
+4. RL, if a short run finishes. Label it preliminary with seed count.
+
+Everything else (10% budget, ablations, HellaSwag on all methods, multiple seeds) goes in the experimental design section as planned work.
+
+## Rubric map (70 points, 10 each)
+
+| Criterion | Where it is won |
+|---|---|
+| Motivation | Poster opening: W4A4 gap and why a fixed FP16 budget is hard to allocate |
+| Technical soundness | Held-out splits, matched budgets, memory accounting stated explicitly |
+| Novelty | Joint allocation of two exception types by RL; the ablations prove it is joint |
+| Evaluation | Matched baselines, search cost, honest latency for a reference implementation |
+| Poster | One point per panel, real numbers only |
+| Written report | Dec 13 |
+| Open source / demo | This repo: README quickstart reproduces every number |

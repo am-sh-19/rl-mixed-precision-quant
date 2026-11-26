@@ -1,0 +1,159 @@
+% Poster for MIT 6.5940 final project. Owner: C. Build: tectonic poster.tex
+% Orange [BRACKETED] text is a placeholder. Nothing ships with one left in.
+\documentclass[final]{beamer}
+\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.5]{beamerposter} % 48 x 36 in
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+
+\definecolor{ink}{HTML}{1F1F1F}
+\definecolor{body}{HTML}{4F4F4F}
+\definecolor{muted}{HTML}{8A8A8A}
+\definecolor{accent}{HTML}{E06C3B}
+\definecolor{tint}{HTML}{FBEDE6}
+\definecolor{panel}{HTML}{F6F6F4}
+
+\setbeamercolor{normal text}{fg=body,bg=white}
+\setbeamercolor{structure}{fg=ink}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}{\color{accent}\textbullet}
+\setlength{\parskip}{0.5ex}
+
+\newcommand{\hd}[1]{\vspace{1.2em}{\color{accent}\Large\bfseries #1}\par\vspace{0.4em}}
+\newcommand{\headline}[1]{{\color{ink}\large\bfseries #1}\par\vspace{0.3em}}
+\newcommand{\ph}[1]{\colorbox{tint}{\color{accent}\bfseries [#1]}}
+\newcommand{\phfig}[2]{\colorbox{panel}{\parbox[c][#2][c]{0.96\linewidth}{\centering\color{accent}\bfseries [#1]}}}
+
+\begin{document}
+\begin{frame}[t]
+
+% ---------------- Title band ----------------
+\begin{columns}[T]
+\begin{column}{0.97\paperwidth}
+{\color{ink}\fontsize{88}{100}\selectfont\bfseries RL-Guided Mixed-Precision Quantization}\par\vspace{0.4em}
+{\color{body}\huge Spending a fixed FP16 budget on the weights and activations that W4A4 breaks}\par\vspace{0.5em}
+{\color{muted}\Large Steph Xu \quad Amar Shah \quad Taylor Pearlman \qquad MIT 6.5940, Fall 2026}
+\end{column}
+\end{columns}
+\vspace{1em}
+{\color{accent}\rule{0.97\paperwidth}{4pt}}
+
+\begin{columns}[T]
+
+% ---------------- Column 1: motivation and question ----------------
+\begin{column}{0.30\paperwidth}
+\hd{Motivation}
+\headline{4-bit quantization cuts memory nearly 4x, and a few values carry most of the damage.}
+Rounding every weight and activation to 4 bits (W4A4) shrinks TinyLlama's linear layers from 1.9 GB to 0.5 GB. Perplexity rises from \ph{FP16 PPL} to \ph{W4A4 PPL}. Prior work keeps a small set of salient weight channels [3] or activation outliers [1,2] in FP16 to recover accuracy.
+
+\headline{Where to spend a small FP16 budget is a combinatorial choice.}
+22 decoder blocks with 25 (weight, activation) settings each gives $25^{22}$ allocations. Allocations interact across layers, so per-layer greedy rules can miss good joint allocations.
+
+\hd{Research question}
+{\color{ink}\large Under a fixed FP16 exception budget, does a joint RL allocation of salient weight channels and activation outliers give lower perplexity than static-saliency and random allocations at the same memory cost?}
+
+\vspace{0.6em}
+We report the quality, memory and speed trade-off. We do not claim a new state-of-the-art quantizer.
+
+\hd{Two FP16 exception paths}
+\phfig{FIGURE (A + C): one linear layer. 4-bit main path, FP16 weight-channel sidecar, FP16 activation-outlier residual}{16cm}
+
+\begin{itemize}
+\item \textbf{Weight path (static):} the top \texttt{weight\_frac} input channels by calibration salience are stored and multiplied in FP16.
+\item \textbf{Activation path (dynamic):} per token, the top \texttt{act\_frac} activations are routed through an FP16 residual instead of rounded to 4 bits.
+\end{itemize}
+\end{column}
+
+% ---------------- Column 2: method and experimental design ----------------
+\begin{column}{0.30\paperwidth}
+\hd{RL allocation}
+\phfig{FIGURE (B + C): policy visits blocks 1..22, picks (weight\_frac, act\_frac), budget shrinks; reward after block 22}{14cm}
+
+\begin{itemize}
+\item \textbf{State:} block index, weight and activation salience, previous action, remaining budget.
+\item \textbf{Action:} one of 5 $\times$ 5 pairs, weight\_frac and act\_frac $\in \{0, 0.5, 1, 2, 4\}\%$. Infeasible actions are masked.
+\item \textbf{Reward:} $\log \mathrm{PPL}_{\mathrm{W4A4}} - \log \mathrm{PPL}$ on a fixed WikiText-2 validation subset, minus \ph{$\lambda$} $\times$ latency increase.
+\item \textbf{Policy:} MaskablePPO (sb3-contrib). A deterministic controller handles calibration, caching, retries and promotion, but never chooses the allocation.
+\end{itemize}
+
+\hd{Experimental design}
+\headline{Every method gets the same data, budget and evaluator.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Model & TinyLlama 1.1B, 22 blocks \\
+Quantization & W4 per-group (128), A4 per-token \\
+Budgets & 5\% and 10\% of W4A4 weight memory \\
+Calibration & 128 $\times$ 512-token C4 sequences \\
+RL reward & WikiText-2 validation subset \\
+Final selection & Full WikiText-2 validation \\
+Reported & WikiText-2 test (held out), HellaSwag \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.8em}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Method & Role \\
+\midrule
+FP16 & upper bound \\
+Uniform W4A4 & no exceptions \\
+Static saliency & greedy, salience per byte \\
+Random valid & same number of evaluations as RL \\
+RL, weights only & ablation \\
+RL, activations only & ablation \\
+\textbf{Joint RL} & \textbf{proposed} \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.8em}
+\textbf{Metrics:} perplexity, HellaSwag accuracy, exception and peak memory, fixed-prompt latency, tokens/s, configs evaluated, search wall-clock.
+\end{column}
+
+% ---------------- Column 3: early results and next steps ----------------
+\begin{column}{0.30\paperwidth}
+\hd{Early results}
+\headline{\color{accent}[HEADLINE FROM REAL DATA, e.g. ``W4A4 triples perplexity; a 5\% FP16 budget recovers X\%'']}
+\phfig{FIGURE (C4): perplexity by method at 5\% budget, dot plot, FP16 and W4A4 reference lines}{20cm}
+
+\vspace{0.6em}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Method & WikiText-2 PPL & Exception MiB \\
+\midrule
+FP16 & \ph{ } & n/a \\
+Uniform W4A4 & \ph{ } & 0 \\
+Static saliency, 5\% & \ph{ } & \ph{ } \\
+Random valid, 5\% & \ph{ } & \ph{ } \\
+Joint RL, 5\% (preliminary) & \ph{ } & \ph{ } \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.4em}
+{\color{muted}\small Fake-quantized reference implementation. Latency is not a deployment measurement. \ph{N} seeds.}
+
+\hd{Next steps (to Dec 13)}
+\begin{itemize}
+\item 10\% budget, \ph{N} RL seeds, weight-only and activation-only ablations.
+\item HellaSwag for FP16, W4A4, static and final joint RL.
+\item Search cost: perplexity vs number of configs evaluated, RL vs random.
+\end{itemize}
+
+\hd{Risks}
+RL instability (static and random remain complete baselines); limited Colab time (fewer seeds, same held-out test); no speedup from a reference implementation (we report memory and accuracy, and latency honestly).
+
+\hd{References}
+{\small
+[1] Dettmers et al. LLM.int8(). NeurIPS 2022. \quad
+[2] Xiao et al. SmoothQuant. ICML 2023. \quad
+[3] Lin et al. AWQ. MLSys 2024. \quad
+[4] He et al. AMC. ECCV 2018. \quad
+[5] Zhang et al. TinyLlama. 2024.\par}
+\vspace{0.4em}
+{\color{muted}\small Code: \ph{github.com/am-sh-19/rl-mixed-precision-quant}}
+\end{column}
+
+\end{columns}
+\end{frame}
+\end{document}

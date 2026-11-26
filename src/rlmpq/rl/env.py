@@ -1,0 +1,95 @@
+"""RL environment (owner: B). Visits decoder blocks in order; one discrete action per block.
+
+State (7 floats): layer position, layer size, weight salience, activation salience,
+previous weight frac, previous act frac, remaining budget fraction.
+Action: index into WEIGHT_FRAC_GRID x ACT_FRAC_GRID.
+Infeasible actions are clipped to the costliest feasible action that does not
+exceed the chosen fractions (AMC-style), and `action_masks()` is exposed for
+MaskablePPO. Reward arrives only at the last block.
+"""
+from __future__ import annotations
+
+import math
+
+import gymnasium as gym
+import numpy as np
+
+from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
+from ..evaluator import Evaluator, EvalResult
+from ..memory import budget_bytes, layer_exception_bytes
+
+ACTIONS: list[tuple[float, float]] = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
+
+
+def reward_fn(res: EvalResult, ref_ppl: float, ref_latency_ms: float | None,
+              latency_weight: float = 0.1) -> float:
+    """Higher is better. log-ppl improvement over uniform W4A4, minus a latency penalty.
+
+    DECISION B-2 (B to tune): latency_weight. Set to 0 if latency is noisy on Colab.
+    """
+    r = math.log(ref_ppl) - math.log(res.ppl)
+    if latency_weight and res.latency_ms and ref_latency_ms:
+        r -= latency_weight * (res.latency_ms / ref_latency_ms - 1.0)
+    return float(r)
+
+
+class AllocationEnv(gym.Env):
+    metadata = {"render_modes": []}
+
+    def __init__(self, evaluator: Evaluator, budget_frac: float, latency_weight: float = 0.1):
+        super().__init__()
+        self.ev = evaluator
+        self.budget_frac = budget_frac
+        self.latency_weight = latency_weight
+        self.spec = QuantConfig.uniform(budget_frac).model
+        self.budget = budget_bytes(self.spec, budget_frac)
+        sal = evaluator.salience()
+        self.w_sal, self.a_sal = np.asarray(sal.weight), np.asarray(sal.act)
+        self.costs = np.array([layer_exception_bytes(self.spec, LayerAlloc(w, a)) for w, a in ACTIONS])
+        ref = evaluator.evaluate(QuantConfig.uniform(budget_frac), split="val_subset")
+        self.ref_ppl, self.ref_latency = ref.ppl, ref.latency_ms
+        self.action_space = gym.spaces.Discrete(len(ACTIONS))
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(7,), dtype=np.float32)
+
+    def _obs(self) -> np.ndarray:
+        n = self.spec.n_layers
+        l = min(self.layer, n - 1)
+        prev = self.allocs[-1] if self.allocs else LayerAlloc()
+        return np.array([
+            l / (n - 1),
+            1.0,  # layer size; every TinyLlama block is identical, kept for other models
+            self.w_sal[l],
+            self.a_sal[l],
+            prev.weight_frac / max(WEIGHT_FRAC_GRID),
+            prev.act_frac / max(ACT_FRAC_GRID),
+            self.remaining / self.budget,
+        ], dtype=np.float32)
+
+    def action_masks(self) -> np.ndarray:
+        return self.costs <= self.remaining + 1e-6
+
+    def _clip(self, idx: int) -> int:
+        if self.costs[idx] <= self.remaining + 1e-6:
+            return idx
+        w0, a0 = ACTIONS[idx]
+        ok = [i for i, (w, a) in enumerate(ACTIONS)
+              if w <= w0 and a <= a0 and self.costs[i] <= self.remaining + 1e-6]
+        return max(ok, key=lambda i: self.costs[i])  # (0, 0) costs 0, so ok is never empty
+
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
+        super().reset(seed=seed)
+        self.layer, self.allocs, self.remaining, self.n_clipped = 0, [], self.budget, 0
+        return self._obs(), {}
+
+    def step(self, action: int):
+        idx = self._clip(int(action))
+        self.n_clipped += int(idx != int(action))
+        self.allocs.append(LayerAlloc(*ACTIONS[idx]))
+        self.remaining -= self.costs[idx]
+        self.layer += 1
+        if self.layer < self.spec.n_layers:
+            return self._obs(), 0.0, False, False, {}
+        cfg = QuantConfig(self.budget_frac, list(self.allocs))
+        res = self.ev.evaluate(cfg, split="val_subset")
+        r = reward_fn(res, self.ref_ppl, self.ref_latency, self.latency_weight)
+        return self._obs(), r, True, False, {"cfg": cfg, "result": res, "n_clipped": self.n_clipped}

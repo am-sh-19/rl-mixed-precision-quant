@@ -1,0 +1,22 @@
+[project]
+name = "rlmpq"
+version = "0.1.0"
+description = "RL-guided mixed-precision quantization: W4A4 with an FP16 exception budget (MIT 6.5940)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "gymnasium>=0.29", "matplotlib"]
+
+[project.optional-dependencies]
+# Real model work (Colab or Mac with MPS). Install with: uv pip install -e ".[model,rl,dev]"
+model = ["torch>=2.2", "transformers>=4.40", "datasets", "accelerate", "lm-eval>=0.4"]
+rl = ["stable-baselines3>=2.3", "sb3-contrib>=2.3"]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
