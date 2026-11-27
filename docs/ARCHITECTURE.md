@@ -59,7 +59,7 @@ flowchart LR
 | `rl/train_ppo.py` | B | MaskablePPO training and logging | Stub |
 | `baselines/search.py` | B | Greedy static saliency; random valid search | Done (on stub) |
 | `scripts/run_search.py` | B | CLI: one method, one budget, logs every config | Done except `rl_joint` |
-| `scripts/run_baselines.py` | A | Baseline rows for `fp16`, `uniform_w4a4`, `uniform_w4a16`, `uniform_w16a4`; stopgap that bypasses `Evaluator`, fold into `TorchEvaluator` at A5 | A1 done; A2 results committed |
+| `scripts/run_baselines.py` | A | Baseline rows for `fp16`, `uniform_w4a4`, `uniform_w4a16`, `uniform_w16a4`; stopgap that bypasses `Evaluator`, fold into `TorchEvaluator` at A5 | A1 and A2 done |
 | `scripts/check_ppl_reference.py` | A | Cross-checks the ppl harness against an independent HF implementation at 512 and 2048 (val only); rows in `results/final_fp16_sanity.jsonl` | Done (A1) |
 | `scripts/make_figures.py` | C | Figures from `runs.jsonl`; refuses stub rows unless `--allow-stub` | Pareto done, dot plot is C4 |
 
