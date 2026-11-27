@@ -53,7 +53,7 @@ flowchart LR
 | `results.py` | C | `RunRecord` schema, `runs.jsonl` append/load, stub filter | Done |
 | `quant/` | A | W4A4 fake quant, FP16 weight-channel sidecar, FP16 activation-outlier residual | Stubs |
 | `calib/` | A | C4 calibration batches, salience statistics | Stubs |
-| `eval/perplexity.py` | A | WikiText-2 ppl on val_subset / val / test | Stub |
+| `eval/perplexity.py` | A | WikiText-2 ppl on val_subset (first 64 windows) / val / test; 512-token windows, token-weighted | Done (A1): FP16 rows in `results/final_fp16.jsonl`; val_subset size is provisional (A-4) |
 | `eval/hellaswag.py`, `eval/systems.py` | C | HellaSwag, latency, tokens/s, peak memory | Stubs |
 | `rl/env.py` | B | Gymnasium env: 7-float state, 25 actions, AMC-style clipping, reward at block 22 | Done (on stub) |
 | `rl/train_ppo.py` | B | MaskablePPO training and logging | Stub |
