@@ -49,7 +49,7 @@ def ppl_from_nll(nll_sum: float, n_tokens: int) -> float:
 def load_token_ids(tokenizer, split: str) -> list[int]:
     from datasets import load_dataset
 
-    rows = load_dataset("wikitext", "wikitext-2-raw-v1", split=_HF_SPLIT[split])["text"]
+    rows = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split=_HF_SPLIT[split])["text"]
     return tokenizer("\n\n".join(rows))["input_ids"]
 
 
