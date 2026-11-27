@@ -125,3 +125,28 @@ def test_run_baselines_imports_without_torch():
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout.startswith("ok"), out.stderr
+
+
+def test_git_sha_flags_dirty_tracked_code_but_not_results(tmp_path, monkeypatch):
+    import subprocess
+
+    from rlmpq.results import _git_sha
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "code.py").write_text("x = 1\n")
+    (tmp_path / "results" / "rows.jsonl").write_text("{}\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+    monkeypatch.chdir(tmp_path)
+    clean = _git_sha()
+    assert clean != "unknown" and not clean.endswith("-dirty")
+    (tmp_path / "results" / "rows.jsonl").write_text("{}\n{}\n")  # appending a result row
+    assert _git_sha() == clean
+    (tmp_path / "code.py").write_text("x = 2\n")  # editing tracked code
+    assert _git_sha() == clean + "-dirty"

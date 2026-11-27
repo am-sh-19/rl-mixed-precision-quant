@@ -24,6 +24,10 @@ from rlmpq.results import RunRecord, load_results, log_result
 # (w_bits, a_bits) per method; FP (16) = that side unquantized. w4a16 / w16a4 are diagnostics: they check
 # the weight quantizer (W4A16 should sit near fp16) and show which side drives the W4A4 gap.
 BITS = {"fp16": (FP, FP), "uniform_w4a4": (4, 4), "uniform_w4a16": (4, FP), "uniform_w16a4": (FP, 4)}
+# Budget-matched uniform baseline: group size 64 costs 0.5625 B/weight vs 0.53125 at 128, +5.9%,
+# about the size of the 5% exception budget (memory.w4_bytes_per_weight).
+BITS["uniform_w4a4_g64"] = (4, 4)
+GROUP_SIZE = {"uniform_w4a4_g64": 64}  # default 128
 METHODS = tuple(BITS)
 NON_TEST_SPLITS = [s for s in SPLITS if s != "test"]  # test is only reachable via --include-test
 TEST_DEFERRED = set(METHODS) - {"fp16"}  # no test row until the quantizer is frozen
@@ -95,6 +99,7 @@ def main():
     model.to(a.device)
     cfg = QuantConfig.uniform(0.0)  # no exception budget: weight_frac = act_frac = 0
     cfg.w_bits, cfg.a_bits = BITS[a.method]
+    cfg.group_size = GROUP_SIZE.get(a.method, cfg.group_size)
     if quantized:
         n = apply_uniform_quant(model, cfg.w_bits, cfg.a_bits, cfg.group_size)
         assert n == TINYLLAMA.n_layers * len(TINYLLAMA.linears), n
@@ -137,6 +142,7 @@ def main():
             "val_subset_windows": VAL_SUBSET_WINDOWS if split == "val_subset" else None,
             **env,
         }
+        notes = f"{dt:.1f}s eval (excl. tokenization), {env['gpu']}; deterministic, 1 run, no calibration"
         log_result(
             RunRecord(
                 method=a.method,
@@ -147,9 +153,11 @@ def main():
                 ppl=res.ppl,
                 exception_bytes=0.0,
                 config=cfg.to_dict(),
-                peak_mem_bytes=peak,
+                peak_mem_bytes=None
+                if quantized
+                else peak,  # fake quant stores FP16 weights: not a memory number
                 is_final=(a.method, split) in FINAL,  # diagnostics are never final
-                notes=f"{dt:.1f}s eval (excl. tokenization) on {env['gpu']}; single run, no sampling",
+                notes=notes,
             ),
             out,
         )

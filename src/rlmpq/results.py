@@ -36,10 +36,18 @@ class RunRecord:
 
 
 def _git_sha() -> str:
+    """Short HEAD sha, with "-dirty" if tracked code differs from it (results/ is excluded: appending
+    rows must not mark the run that wrote them as dirty)."""
     try:
-        return subprocess.check_output(
+        sha = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL, text=True
         ).strip()
+        changed = subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":!results"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        return sha + ("-dirty" if changed else "")
     except Exception:
         return "unknown"
 
