@@ -27,6 +27,24 @@ uv venv && uv pip install -e ".[dev]"           # core + tests, no torch
 
 For model work (Colab Pro or a Mac with MPS): `uv pip install -e ".[model,rl,dev]"`, then pass `--evaluator torch` once A5 lands.
 
+### Reproduce the FP16 baseline (A1)
+
+On a Colab GPU (the repo is private: upload a zip that includes `.git`, or clone with a token kept in Colab Secrets, never pasted in a cell):
+
+```bash
+pip install -e ".[model,dev]"
+python -m pytest -q                                   # 13 tests (the torch scoring test runs on Colab)
+python scripts/check_ppl_reference.py                 # independent reference, val only; expect PASS
+python scripts/run_fp16_baseline.py --include-test    # appends to results/final_fp16.jsonl
+```
+
+Expected FP16 TinyLlama perplexity (WikiText-2, 512-token non-overlapping windows, stream-start BOS only):
+val_subset (first 64 windows) 8.8646, val 10.2214, test 10.0447. The harness is validated against an
+independent Hugging Face implementation (`scripts/check_ppl_reference.py`, rows in
+`results/final_fp16_sanity.jsonl`); there is no published number matched to our checkpoint, context
+length and split, so we do not claim one. Numbers at 512 context are not comparable to published 2048-context figures.
+`results/final_fp16.jsonl` is append-only; if a method has several rows for a split, use the latest by `timestamp`.
+
 ## Layout
 
 ```
@@ -40,7 +58,7 @@ src/rlmpq/
   eval/            perplexity (A), HellaSwag and systems metrics      (C)
   rl/              gymnasium env and PPO                               (B)
   baselines/       static saliency and random valid search             (B)
-scripts/           run_search.py, make_figures.py
+scripts/           run_search.py, run_fp16_baseline.py, check_ppl_reference.py, make_figures.py
 poster/            poster.tex and figures                              (C)
 docs/              proposal and WORKSTREAMS.md
 ```

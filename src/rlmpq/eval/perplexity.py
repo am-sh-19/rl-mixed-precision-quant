@@ -18,7 +18,11 @@ torch / datasets are imported lazily so the windowing logic is testable without 
 
 from __future__ import annotations
 
+import hashlib
 import math
+from dataclasses import dataclass
+
+import numpy as np
 
 SEQ_LEN = 512
 # DECISION A-4 (provisional): number of leading validation windows used as the RL reward.
@@ -59,9 +63,19 @@ def load_token_ids(tokenizer, split: str) -> list[int]:
     return _ID_CACHE[key]
 
 
-def wikitext2_ppl(
+@dataclass(frozen=True)
+class PplResult:
+    """ppl plus the fields needed to audit that two evaluations scored identical tokens."""
+
+    ppl: float
+    n_windows: int
+    n_tokens: int  # predicted tokens: n_windows * (seq_len - 1)
+    token_sha256: str  # hash of the windowed token ids, so matched evaluation is checkable
+
+
+def wikitext2_eval(
     model, tokenizer, split: str = "val_subset", seq_len: int = SEQ_LEN, batch_size: int = 8
-) -> float:
+) -> PplResult:
     # Imported here, not at module top: TorchEvaluator (A5) will import this module, and
     # evaluator.py importing perplexity.py while perplexity.py imports evaluator.py is circular.
     from ..evaluator import SPLITS
@@ -72,6 +86,7 @@ def wikitext2_ppl(
     import torch.nn.functional as F
 
     windows = select_windows(make_windows(load_token_ids(tokenizer, split), seq_len), split)
+    token_sha256 = hashlib.sha256(np.asarray(windows, dtype=np.int32).tobytes()).hexdigest()
     device = next(model.parameters()).device
     nll_sum, n_tokens = 0.0, 0
     model.eval()
@@ -83,4 +98,10 @@ def wikitext2_ppl(
                 logits.reshape(-1, logits.size(-1)), x[:, 1:].reshape(-1), reduction="sum"
             ).item()
             n_tokens += x[:, 1:].numel()
-    return ppl_from_nll(nll_sum, n_tokens)
+    return PplResult(ppl_from_nll(nll_sum, n_tokens), len(windows), n_tokens, token_sha256)
+
+
+def wikitext2_ppl(
+    model, tokenizer, split: str = "val_subset", seq_len: int = SEQ_LEN, batch_size: int = 8
+) -> float:
+    return wikitext2_eval(model, tokenizer, split, seq_len, batch_size).ppl

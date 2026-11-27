@@ -68,5 +68,34 @@ def test_wikitext2_ppl_scoring_loop(monkeypatch):
 
     ids = [i % vocab for i in range(seq_len * 3 + 5)]  # 3 full windows + dropped remainder
     monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids)
-    ppl = perplexity.wikitext2_ppl(NextTokenOracle(), None, "val", seq_len=seq_len, batch_size=2)
-    assert ppl == pytest.approx(1 + 3 * math.exp(-10), rel=1e-3)
+    res = perplexity.wikitext2_eval(NextTokenOracle(), None, "val", seq_len=seq_len, batch_size=2)
+    assert res.ppl == pytest.approx(1 + 3 * math.exp(-10), rel=1e-3)
+    assert (res.n_windows, res.n_tokens) == (3, 3 * (seq_len - 1))
+    assert len(res.token_sha256) == 64
+    same = perplexity.wikitext2_eval(NextTokenOracle(), None, "val", seq_len=seq_len, batch_size=3)
+    assert same.token_sha256 == res.token_sha256  # hash depends on tokens, not batching
+    monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids[::-1])
+    other = perplexity.wikitext2_eval(NextTokenOracle(), None, "val", seq_len=seq_len, batch_size=2)
+    assert other.token_sha256 != res.token_sha256
+    assert perplexity.wikitext2_ppl(NextTokenOracle(), None, "val", seq_len, 2) == pytest.approx(other.ppl)
+
+
+def test_has_test_row_guard(tmp_path):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "run_fp16_baseline.py"
+    spec = importlib.util.spec_from_file_location("run_fp16_baseline", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    out = tmp_path / "rows.jsonl"
+    assert not mod.has_test_row(str(out))  # missing file
+    out.write_text(json.dumps({"method": "fp16", "split": "val"}) + "\n")
+    assert not mod.has_test_row(str(out))
+    out.write_text(out.read_text() + json.dumps({"method": "uniform_w4a4", "split": "test"}) + "\n")
+    assert not mod.has_test_row(str(out))  # other method's test row does not count
+    out.write_text(out.read_text() + json.dumps({"method": "fp16", "split": "test"}) + "\n")
+    assert mod.has_test_row(str(out))
+    assert "test" not in mod.NON_TEST_SPLITS
