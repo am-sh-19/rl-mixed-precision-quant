@@ -16,9 +16,14 @@ from torch.nn import functional as F
 
 from .fake_quant import quantize_act_per_token, quantize_weight_per_group
 
+FULL_PRECISION_BITS = 16  # w_bits / a_bits of 16 leaves that side unquantized (W4A16 / W16A4 diagnostics)
+
 
 class QuantLinear(nn.Module):
-    """Fake-quantized replacement for an nn.Linear. The weight is quantized once, at construction."""
+    """Fake-quantized replacement for an nn.Linear. The weight is quantized once, at construction.
+
+    Bits below 16 quantize that side; 16 leaves it untouched (so w_bits=a_bits=16 is the identity).
+    """
 
     def __init__(
         self,
@@ -36,9 +41,14 @@ class QuantLinear(nn.Module):
             raise NotImplementedError("A4: FP16 activation-outlier path")
         self.a_bits = a_bits
         with torch.no_grad():
-            self.register_buffer("weight", quantize_weight_per_group(linear.weight, w_bits, group_size))
+            weight = linear.weight.detach().clone()
+            if w_bits < FULL_PRECISION_BITS:
+                weight = quantize_weight_per_group(weight, w_bits, group_size)
+            self.register_buffer("weight", weight)
             bias = linear.bias.detach().clone() if linear.bias is not None else None
             self.register_buffer("bias", bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.linear(quantize_act_per_token(x, self.a_bits), self.weight, self.bias)
+        if self.a_bits < FULL_PRECISION_BITS:
+            x = quantize_act_per_token(x, self.a_bits)
+        return F.linear(x, self.weight, self.bias)

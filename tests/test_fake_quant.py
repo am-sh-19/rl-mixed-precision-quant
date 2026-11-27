@@ -3,7 +3,7 @@ import pytest
 torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
 
-from rlmpq.quant.apply import BLOCK_LINEARS, apply_uniform_w4a4  # noqa: E402
+from rlmpq.quant.apply import BLOCK_LINEARS, apply_uniform_quant  # noqa: E402
 from rlmpq.quant.fake_quant import quantize_act_per_token, quantize_weight_per_group  # noqa: E402
 from rlmpq.quant.qlinear import QuantLinear  # noqa: E402
 
@@ -113,6 +113,21 @@ def test_quantlinear_matches_manual_w4a4_and_keeps_bias():
     assert torch.allclose(ql(x), ref, atol=1e-6)
 
 
+def test_quantlinear_full_precision_sides():
+    torch.manual_seed(7)
+    lin = nn.Linear(2 * G, 24, bias=True)
+    x = torch.randn(3, 2 * G)
+    identity = QuantLinear(lin, w_bits=16, a_bits=16)
+    assert torch.equal(identity(x), torch.nn.functional.linear(x, lin.weight, lin.bias))
+    w4a16 = QuantLinear(lin, w_bits=4, a_bits=16)  # activations untouched, weights quantized
+    dq = quantize_weight_per_group(lin.weight, 4, G)
+    assert torch.allclose(w4a16(x), torch.nn.functional.linear(x, dq, lin.bias), atol=1e-6)
+    w16a4 = QuantLinear(lin, w_bits=16, a_bits=4)  # weights untouched, activations quantized
+    ref = torch.nn.functional.linear(quantize_act_per_token(x, 4), lin.weight, lin.bias)
+    assert torch.allclose(w16a4(x), ref, atol=1e-6)
+    assert not torch.equal(w4a16(x), w16a4(x))
+
+
 def test_quantlinear_exception_paths_not_implemented_yet():
     lin = nn.Linear(G, 8, bias=False)
     with pytest.raises(NotImplementedError, match="A3"):
@@ -122,7 +137,7 @@ def test_quantlinear_exception_paths_not_implemented_yet():
     QuantLinear(lin, weight_idx=torch.tensor([], dtype=torch.long), act_frac=0.0)  # empty = uniform
 
 
-def test_apply_uniform_w4a4_replaces_only_block_linears():
+def test_apply_uniform_quant_replaces_only_block_linears():
     class Attn(nn.Module):
         def __init__(self):
             super().__init__()
@@ -154,7 +169,7 @@ def test_apply_uniform_w4a4_replaces_only_block_linears():
             self.lm_head = nn.Linear(G, 10, bias=False)
 
     m = Model()
-    assert apply_uniform_w4a4(m) == 2 * len(BLOCK_LINEARS) == 14
+    assert apply_uniform_quant(m) == 2 * len(BLOCK_LINEARS) == 14
     for layer in m.model.layers:
         for name in BLOCK_LINEARS:
             parent = layer.self_attn if hasattr(layer.self_attn, name) else layer.mlp
@@ -163,7 +178,7 @@ def test_apply_uniform_w4a4_replaces_only_block_linears():
     assert isinstance(m.lm_head, nn.Linear)  # lm_head stays FP16
 
 
-def test_apply_uniform_w4a4_on_real_hf_llama_structure():
+def test_apply_uniform_quant_on_real_hf_llama_structure():
     """Guards against the hand-built stand-in above drifting from transformers' module names."""
     transformers = pytest.importorskip("transformers")
     cfg = transformers.LlamaConfig(
@@ -176,7 +191,7 @@ def test_apply_uniform_w4a4_on_real_hf_llama_structure():
         max_position_embeddings=128,
     )
     model = transformers.LlamaForCausalLM(cfg).eval()
-    assert apply_uniform_w4a4(model) == 3 * len(BLOCK_LINEARS)
+    assert apply_uniform_quant(model) == 3 * len(BLOCK_LINEARS)
     assert [n for n, m in model.named_modules() if isinstance(m, nn.Linear)] == ["lm_head"]
     with torch.no_grad():
         logits = model(torch.randint(0, 200, (2, 16))).logits

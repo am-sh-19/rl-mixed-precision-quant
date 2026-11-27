@@ -9,7 +9,7 @@ from .qlinear import QuantLinear
 BLOCK_LINEARS = frozenset(lin.name for lin in TINYLLAMA.linears)
 
 
-def apply_uniform_w4a4(model: nn.Module, w_bits: int = 4, a_bits: int = 4, group_size: int = 128) -> int:
+def apply_uniform_quant(model: nn.Module, w_bits: int = 4, a_bits: int = 4, group_size: int = 128) -> int:
     """Replace every decoder-block linear with a QuantLinear, IN PLACE. Returns how many were replaced.
 
     Quantizes the weights currently in `model`, so call it on a freshly loaded FP16 model and never

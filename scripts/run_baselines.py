@@ -2,6 +2,7 @@
 
 Colab:  python scripts/run_baselines.py --method fp16 --include-test   # A1
         python scripts/run_baselines.py --method uniform_w4a4          # A2: val_subset + val
+        python scripts/run_baselines.py --method uniform_w4a16         # A2 diagnostics (also w16a4)
 Rows go to results/final_<method>.jsonl (append-only). The test split is scored once per method:
 --include-test refuses to run if a test row exists unless --force. uniform_w4a4 has no test row
 until the quantizer is frozen (a later quantizer change would force a second test evaluation).
@@ -19,13 +20,16 @@ from pathlib import Path
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, load_token_ids, wikitext2_eval
 from rlmpq.evaluator import SPLITS
-from rlmpq.quant.apply import apply_uniform_w4a4
+from rlmpq.quant.apply import apply_uniform_quant
 from rlmpq.results import RunRecord, log_result
 
-METHODS = ("fp16", "uniform_w4a4")
+# (w_bits, a_bits) per method; 16 = that side unquantized. w4a16 / w16a4 are diagnostics: they check
+# the weight quantizer (W4A16 should sit near fp16) and show which side drives the W4A4 gap.
+BITS = {"fp16": None, "uniform_w4a4": (4, 4), "uniform_w4a16": (4, 16), "uniform_w16a4": (16, 4)}
+METHODS = tuple(BITS)
 NON_TEST_SPLITS = [s for s in SPLITS if s != "test"]  # test is only reachable via --include-test
-TEST_DEFERRED = {"uniform_w4a4"}  # no test row until the quantizer is frozen
-FINAL_SPLIT = {"fp16": "test", "uniform_w4a4": "val"}  # which row figures treat as the method's result
+TEST_DEFERRED = set(METHODS) - {"fp16"}  # no test row until the quantizer is frozen
+FINAL_SPLIT = {"fp16": "test", "uniform_w4a4": "val"}  # the row figures treat as the method's result
 QUANTIZER = (
     "round-to-nearest; weights asymmetric per-group-128 with FP16 scale+zero; activations symmetric "
     "per-token; only the 7 linears per block; embeddings, lm_head, attention matmuls, KV cache stay FP16"
@@ -97,10 +101,11 @@ def main():
     tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
     model = AutoModelForCausalLM.from_pretrained(TINYLLAMA.hf_id, torch_dtype=torch.float16)
     model.to(a.device)
-    if a.method == "uniform_w4a4":
-        n = apply_uniform_w4a4(model, group_size=QuantConfig.uniform(0.0).group_size)
+    w_bits, a_bits = BITS[a.method] or (16, 16)
+    if BITS[a.method]:
+        n = apply_uniform_quant(model, w_bits, a_bits, QuantConfig.uniform(0.0).group_size)
         assert n == TINYLLAMA.n_layers * len(TINYLLAMA.linears), n
-        print(f"replaced {n} linears with W4A4 fake-quant")
+        print(f"replaced {n} linears with W{w_bits}A{a_bits} fake-quant")
     env = environment()
     env["model_commit"] = getattr(model.config, "_commit_hash", None)
     cuda = a.device.startswith("cuda")
@@ -127,6 +132,7 @@ def main():
                 raise SystemExit(f"{split}: scored different tokens than the fp16 row {ref['run_id']}")
             print(f"  matched tokens with fp16 row {ref['run_id']} (ppl {ref['ppl']:.4f})")
         cfg = QuantConfig.uniform(0.0)  # no exception budget: weight_frac = act_frac = 0
+        cfg.w_bits, cfg.a_bits = w_bits, a_bits
         cfg.meta = {
             "method": a.method,
             "dtype": "float16",
@@ -152,7 +158,7 @@ def main():
                 exception_bytes=0.0,
                 config=cfg.to_dict(),
                 peak_mem_bytes=peak,
-                is_final=split == FINAL_SPLIT[a.method],
+                is_final=split == FINAL_SPLIT.get(a.method),  # diagnostics are never final
                 notes=f"{dt:.1f}s eval (excl. tokenization) on {env['gpu']}; single run, no sampling",
             ),
             out,

@@ -99,4 +99,5 @@ def test_has_test_row_guard(tmp_path):
     out.write_text(out.read_text() + json.dumps({"method": "fp16", "split": "test"}) + "\n")
     assert mod.has_test_row(str(out), "fp16")
     assert "test" not in mod.NON_TEST_SPLITS
-    assert "uniform_w4a4" in mod.TEST_DEFERRED and "fp16" not in mod.TEST_DEFERRED
+    assert mod.TEST_DEFERRED == {"uniform_w4a4", "uniform_w4a16", "uniform_w16a4"}
+    assert mod.BITS["uniform_w4a16"] == (4, 16) and mod.BITS["fp16"] is None
