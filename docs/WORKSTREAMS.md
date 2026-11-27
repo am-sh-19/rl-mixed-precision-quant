@@ -40,12 +40,12 @@ Critical path. B and C are blocked on A5 for real numbers.
 
 | # | Task | Owner | Done when | Target |
 |---|---|---|---|---|
-| A1 | Load TinyLlama; WikiText-2 ppl harness (`eval/perplexity.py`); FP16 baseline | _unclaimed_ | FP16 val and test ppl logged as `method=fp16` | Fri 11/27 |
-| A2 | Uniform W4A4 fake quant (`quant/fake_quant.py`) | _unclaimed_ | `uniform_w4a4` ppl logged; time per val_subset eval measured on Colab | Fri 11/27 |
-| A3 | FP16 salient weight-channel path (`quant/qlinear.py`) | _unclaimed_ | ppl drops as `weight_frac` rises, uniform across layers | Sat 11/28 |
-| A4 | FP16 activation-outlier path | _unclaimed_ | ppl drops as `act_frac` rises, uniform across layers | Sun 11/29 |
-| A5 | `TorchEvaluator` wiring `apply_config` + ppl | _unclaimed_ | `run_search.py --evaluator torch --method static` runs | Sun 11/29 |
-| A6 | Calibration stats on 128 x 512 C4 seqs (`calib/salience.py`) | _unclaimed_ | `results/salience_tinyllama.json` committed | Sun 11/29 |
+| A1 | Load TinyLlama; WikiText-2 ppl harness (`eval/perplexity.py`); FP16 baseline | Taylor | FP16 val and test ppl logged as `method=fp16` | Fri 11/27 |
+| A2 | Uniform W4A4 fake quant (`quant/fake_quant.py`) | Taylor | `uniform_w4a4` ppl logged; time per val_subset eval measured on Colab | Fri 11/27 |
+| A3 | FP16 salient weight-channel path (`quant/qlinear.py`) | Taylor | ppl drops as `weight_frac` rises, uniform across layers | Sat 11/28 |
+| A4 | FP16 activation-outlier path | Taylor | ppl drops as `act_frac` rises, uniform across layers | Sun 11/29 |
+| A5 | `TorchEvaluator` wiring `apply_config` + ppl | Taylor | `run_search.py --evaluator torch --method static` runs | Sun 11/29 |
+| A6 | Calibration stats on 128 x 512 C4 seqs (`calib/salience.py`) | Taylor | `results/salience_tinyllama.json` committed | Sun 11/29 |
 
 Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs chat), **A-2** memory accounting in `memory.py` (especially how activation-path bytes count against the budget), **A-3** whether protected channels are removed from the 4-bit path or added as a correction, **A-4** size of `val_subset` (sets how many configs the search can afford).
 
