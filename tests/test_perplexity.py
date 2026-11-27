@@ -85,17 +85,18 @@ def test_has_test_row_guard(tmp_path):
     import json
     from pathlib import Path
 
-    path = Path(__file__).resolve().parent.parent / "scripts" / "run_fp16_baseline.py"
-    spec = importlib.util.spec_from_file_location("run_fp16_baseline", path)
+    path = Path(__file__).resolve().parent.parent / "scripts" / "run_baselines.py"
+    spec = importlib.util.spec_from_file_location("run_baselines", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
     out = tmp_path / "rows.jsonl"
-    assert not mod.has_test_row(str(out))  # missing file
+    assert not mod.has_test_row(str(out), "fp16")  # missing file
     out.write_text(json.dumps({"method": "fp16", "split": "val"}) + "\n")
-    assert not mod.has_test_row(str(out))
+    assert not mod.has_test_row(str(out), "fp16")
     out.write_text(out.read_text() + json.dumps({"method": "uniform_w4a4", "split": "test"}) + "\n")
-    assert not mod.has_test_row(str(out))  # other method's test row does not count
+    assert not mod.has_test_row(str(out), "fp16")  # other method's test row does not count
     out.write_text(out.read_text() + json.dumps({"method": "fp16", "split": "test"}) + "\n")
-    assert mod.has_test_row(str(out))
+    assert mod.has_test_row(str(out), "fp16")
     assert "test" not in mod.NON_TEST_SPLITS
+    assert "uniform_w4a4" in mod.TEST_DEFERRED and "fp16" not in mod.TEST_DEFERRED

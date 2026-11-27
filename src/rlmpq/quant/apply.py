@@ -1,8 +1,29 @@
-"""Apply a QuantConfig to a fresh FP16 model (owner: A, task A5)."""
+"""Apply a QuantConfig to a fresh FP16 model (owner: A, tasks A2 and A5)."""
 
 from torch import nn
 
-from ..config import QuantConfig
+from ..config import TINYLLAMA, QuantConfig
+from .qlinear import QuantLinear
+
+# The linears inside one decoder block that are quantized (embeddings and lm_head stay FP16).
+BLOCK_LINEARS = frozenset(lin.name for lin in TINYLLAMA.linears)
+
+
+def apply_uniform_w4a4(model: nn.Module, w_bits: int = 4, a_bits: int = 4, group_size: int = 128) -> int:
+    """Replace every decoder-block linear with a QuantLinear, IN PLACE. Returns how many were replaced.
+
+    Quantizes the weights currently in `model`, so call it on a freshly loaded FP16 model and never
+    on one that was already quantized (that would quantize twice). A5's apply_config will build on
+    this and copy from cached FP16 weights per config.
+    """
+    n = 0
+    for layer in model.model.layers:
+        for parent in (layer.self_attn, layer.mlp):
+            for name, child in list(parent.named_children()):
+                if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
+                    setattr(parent, name, QuantLinear(child, None, 0.0, w_bits, a_bits, group_size))
+                    n += 1
+    return n
 
 
 def apply_config(fp16_model: nn.Module, cfg: QuantConfig, channel_scores: dict) -> nn.Module:

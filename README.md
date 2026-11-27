@@ -35,7 +35,8 @@ On a Colab GPU (the repo is private: upload a zip that includes `.git`, or clone
 pip install -e ".[model,dev]"
 python -m pytest -q                                   # 13 tests (the torch scoring test runs on Colab)
 python scripts/check_ppl_reference.py                 # independent reference, val only; expect PASS
-python scripts/run_fp16_baseline.py --include-test    # appends to results/final_fp16.jsonl
+python scripts/run_baselines.py --method fp16 --include-test   # appends to results/final_fp16.jsonl
+python scripts/run_baselines.py --method uniform_w4a4           # A2: results/final_uniform_w4a4.jsonl
 ```
 
 Expected FP16 TinyLlama perplexity (WikiText-2, 512-token non-overlapping windows, stream-start BOS only):
@@ -58,7 +59,7 @@ src/rlmpq/
   eval/            perplexity (A), HellaSwag and systems metrics      (C)
   rl/              gymnasium env and PPO                               (B)
   baselines/       static saliency and random valid search             (B)
-scripts/           run_search.py, run_fp16_baseline.py, check_ppl_reference.py, make_figures.py
+scripts/           run_search.py, run_baselines.py, check_ppl_reference.py, make_figures.py
 poster/            poster.tex and figures                              (C)
 docs/              proposal and WORKSTREAMS.md
 ```

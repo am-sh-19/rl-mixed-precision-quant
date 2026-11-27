@@ -26,7 +26,7 @@ import numpy as np
 
 SEQ_LEN = 512
 # DECISION A-4 (provisional): number of leading validation windows used as the RL reward.
-# Revisit after timing one eval on the Colab GPU (see scripts/run_fp16_baseline.py output).
+# Revisit after timing one eval on the Colab GPU (see scripts/run_baselines.py output).
 VAL_SUBSET_WINDOWS = 64
 
 _HF_SPLIT = {"val_subset": "validation", "val": "validation", "test": "test"}

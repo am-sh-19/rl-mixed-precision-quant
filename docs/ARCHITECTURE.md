@@ -51,7 +51,7 @@ flowchart LR
 | `memory.py` | A | Bytes per allocation; the budget is enforced with these numbers | Done, decision A-2 open |
 | `evaluator.py` | all | `Evaluator` protocol; `StubEvaluator` (synthetic); `TorchEvaluator` (real) | Stub done, real is A5 |
 | `results.py` | C | `RunRecord` schema, `runs.jsonl` append/load, stub filter | Done |
-| `quant/` | A | W4A4 fake quant, FP16 weight-channel sidecar, FP16 activation-outlier residual | Stubs |
+| `quant/` | A | W4A4 fake quant (`fake_quant.py`, round-to-nearest) and `QuantLinear` base path + `apply_uniform_w4a4`: done (A2). FP16 weight-channel sidecar (A3), FP16 activation-outlier residual (A4), `apply_config` (A5): stubs | A2 done, A3-A5 stubs |
 | `calib/` | A | C4 calibration batches, salience statistics | Stubs |
 | `eval/perplexity.py` | A | WikiText-2 ppl on val_subset (first 64 windows) / val / test; 512-token windows, token-weighted | Done (A1): FP16 rows in `results/final_fp16.jsonl`; val_subset size is provisional (A-4) |
 | `eval/hellaswag.py`, `eval/systems.py` | C | HellaSwag, latency, tokens/s, peak memory | Stubs |
@@ -59,7 +59,7 @@ flowchart LR
 | `rl/train_ppo.py` | B | MaskablePPO training and logging | Stub |
 | `baselines/search.py` | B | Greedy static saliency; random valid search | Done (on stub) |
 | `scripts/run_search.py` | B | CLI: one method, one budget, logs every config | Done except `rl_joint` |
-| `scripts/run_fp16_baseline.py` | A | FP16 WikiText-2 baseline rows (`method=fp16`, with env, token hash, window counts); test-once guard; stopgap that bypasses `Evaluator`, fold into `TorchEvaluator` at A5 | Done (A1) |
+| `scripts/run_baselines.py` | A | `--method fp16` (A1) and `--method uniform_w4a4` (A2) WikiText-2 rows with env, token hash, window counts; test-once guard; uniform_w4a4 must score the same tokens as the fp16 rows; stopgap that bypasses `Evaluator`, fold into `TorchEvaluator` at A5 | A1 done; A2 code done, Colab run pending |
 | `scripts/check_ppl_reference.py` | A | Cross-checks the ppl harness against an independent HF implementation at 512 and 2048 (val only); rows in `results/final_fp16_sanity.jsonl` | Done (A1) |
 | `scripts/make_figures.py` | C | Figures from `runs.jsonl`; refuses stub rows unless `--allow-stub` | Pareto done, dot plot is C4 |
 
