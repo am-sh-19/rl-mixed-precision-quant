@@ -7,6 +7,7 @@ from rlmpq.eval.perplexity import (
     make_windows,
     ppl_from_nll,
     select_windows,
+    wikitext2_ppl,
 )
 
 
@@ -23,21 +24,49 @@ def test_short_stream_gives_no_windows():
 
 def test_val_subset_is_prefix_of_val():
     w = make_windows(list(range(512 * (VAL_SUBSET_WINDOWS + 10))))
-    sub, full = select_windows(w, "val_subset"), select_windows(w, "val")
-    assert len(sub) == VAL_SUBSET_WINDOWS and len(full) == len(w)
-    assert sub == full[:VAL_SUBSET_WINDOWS]
+    assert select_windows(w, "val_subset") == w[:VAL_SUBSET_WINDOWS]
+    assert select_windows(w, "val") == w
 
 
-def test_unknown_split_rejected():
+def test_unknown_split_rejected_before_touching_model_or_data():
     with pytest.raises(ValueError):
-        select_windows([], "train")
+        wikitext2_ppl(None, None, "train")
 
 
-def test_ppl_is_token_weighted():
-    # uniform model over a vocab of 100: NLL = ln(100) per token -> ppl = 100 regardless of count
-    n = 511 * 3
-    assert ppl_from_nll(n * math.log(100), n) == pytest.approx(100.0)
-    # token-weighted != mean of window means when window sizes differ
-    assert ppl_from_nll(1.0 * 10 + 3.0 * 30, 40) == pytest.approx(math.exp(2.5))
+def test_ppl_from_nll():
+    # uniform model over a vocab of 100: NLL = ln(100) per token -> ppl = 100
+    assert ppl_from_nll(1533 * math.log(100), 1533) == pytest.approx(100.0)
     with pytest.raises(ValueError):
         ppl_from_nll(0.0, 0)
+
+
+def test_wikitext2_ppl_scoring_loop(monkeypatch):
+    """Fake model whose logits at position t put all mass on token x[t+1].
+
+    Correct shift and token-summed NLL give ppl = 1 + 3*exp(-10) exactly (every predicted
+    token has p = e^10 / (e^10 + 3)). A wrong shift, a dropped fp32 cast or a wrong token
+    count gives a different number. batch_size=2 over 3 windows covers a partial last batch.
+    """
+    torch = pytest.importorskip("torch")
+    from rlmpq.eval import perplexity
+
+    vocab, seq_len = 4, 8
+
+    class Out:
+        def __init__(self, logits):
+            self.logits = logits
+
+    class NextTokenOracle(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.dummy = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, x):
+            logits = torch.zeros(*x.shape, vocab, dtype=torch.float16)
+            logits[:, :-1].scatter_(2, x[:, 1:].unsqueeze(-1), 10.0)
+            return Out(logits)
+
+    ids = [i % vocab for i in range(seq_len * 3 + 5)]  # 3 full windows + dropped remainder
+    monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids)
+    ppl = perplexity.wikitext2_ppl(NextTokenOracle(), None, "val", seq_len=seq_len, batch_size=2)
+    assert ppl == pytest.approx(1 + 3 * math.exp(-10), rel=1e-3)

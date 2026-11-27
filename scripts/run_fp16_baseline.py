@@ -11,13 +11,16 @@ import time
 
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, wikitext2_ppl
-from rlmpq.results import RunRecord, log_result
+from rlmpq.evaluator import SPLITS
+from rlmpq.results import DEFAULT_PATH, RunRecord, log_result
+
+NON_TEST_SPLITS = [s for s in SPLITS if s != "test"]  # test is only reachable via --include-test
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--device", default="cuda")
-    p.add_argument("--out", default="results/runs.jsonl")
+    p.add_argument("--out", default=str(DEFAULT_PATH))
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument(
         "--seq-len",
@@ -25,7 +28,7 @@ def main():
         default=SEQ_LEN,
         help="non-default = sanity check against published long-context ppl: printed, never logged",
     )
-    p.add_argument("--splits", nargs="+", default=["val_subset", "val"], choices=["val_subset", "val"])
+    p.add_argument("--splits", nargs="+", default=["val_subset", "val"], choices=NON_TEST_SPLITS)
     p.add_argument(
         "--include-test",
         action="store_true",
@@ -44,7 +47,7 @@ def main():
     model.to(a.device)
 
     cfg = QuantConfig.uniform(0.0)
-    cfg.meta = {"method": "fp16", "seq_len": SEQ_LEN, "val_subset_windows": VAL_SUBSET_WINDOWS}
+    cfg.meta = {"method": "fp16", "seq_len": a.seq_len, "val_subset_windows": VAL_SUBSET_WINDOWS}
     for split in a.splits + (["test"] if a.include_test else []):
         t0 = time.time()
         ppl = wikitext2_ppl(model, tok, split, a.seq_len, a.batch_size)
@@ -63,7 +66,7 @@ def main():
                 exception_bytes=0.0,
                 config=cfg.to_dict(),
                 is_final=split == "test",
-                notes=f"{dt:.1f}s on {a.device}; fp16 weights; seq_len={SEQ_LEN}",
+                notes=f"{dt:.1f}s on {a.device}; fp16 weights",
             ),
             a.out,
         )

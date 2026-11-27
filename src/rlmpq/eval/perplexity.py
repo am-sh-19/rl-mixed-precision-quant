@@ -34,8 +34,6 @@ def make_windows(ids: list[int], seq_len: int = SEQ_LEN) -> list[list[int]]:
 
 
 def select_windows(windows: list[list[int]], split: str) -> list[list[int]]:
-    if split not in _HF_SPLIT:
-        raise ValueError(f"unknown split {split!r}; expected one of {tuple(_HF_SPLIT)}")
     return windows[:VAL_SUBSET_WINDOWS] if split == "val_subset" else windows
 
 
@@ -46,16 +44,30 @@ def ppl_from_nll(nll_sum: float, n_tokens: int) -> float:
     return math.exp(nll_sum / n_tokens)
 
 
-def load_token_ids(tokenizer, split: str) -> list[int]:
-    from datasets import load_dataset
+_ID_CACHE: dict[tuple, list[int]] = {}  # the search loop calls wikitext2_ppl hundreds of times
 
-    rows = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split=_HF_SPLIT[split])["text"]
-    return tokenizer("\n\n".join(rows))["input_ids"]
+
+def load_token_ids(tokenizer, split: str) -> list[int]:
+    """Token ids of one HF split, tokenized once per (tokenizer, split); val_subset shares val's."""
+    hf_split = _HF_SPLIT[split]
+    key = (getattr(tokenizer, "name_or_path", None) or id(tokenizer), hf_split)
+    if key not in _ID_CACHE:
+        from datasets import load_dataset
+
+        rows = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split=hf_split)["text"]
+        _ID_CACHE[key] = tokenizer("\n\n".join(rows))["input_ids"]
+    return _ID_CACHE[key]
 
 
 def wikitext2_ppl(
     model, tokenizer, split: str = "val_subset", seq_len: int = SEQ_LEN, batch_size: int = 8
 ) -> float:
+    # Imported here, not at module top: TorchEvaluator (A5) will import this module, and
+    # evaluator.py importing perplexity.py while perplexity.py imports evaluator.py is circular.
+    from ..evaluator import SPLITS
+
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}; expected one of {SPLITS}")
     import torch
     import torch.nn.functional as F
 
