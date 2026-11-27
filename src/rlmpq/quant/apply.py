@@ -13,16 +13,17 @@ def apply_uniform_quant(model: nn.Module, w_bits: int = 4, a_bits: int = 4, grou
     """Replace every decoder-block linear with a QuantLinear, IN PLACE. Returns how many were replaced.
 
     Quantizes the weights currently in `model`, so call it on a freshly loaded FP16 model and never
-    on one that was already quantized (that would quantize twice). A5's apply_config will build on
-    this and copy from cached FP16 weights per config.
+    on one that was already quantized (that would quantize twice). QuantLinear keeps only the
+    quantized weight, so this cannot be re-applied with new settings: A5's apply_config needs a
+    cached FP16 model to copy per config, or a QuantLinear that keeps the FP16 weight (A3 needs the
+    FP16 channels anyway). Do not build A5 on re-calling this function.
     """
     n = 0
-    for layer in model.model.layers:
-        for parent in (layer.self_attn, layer.mlp):
-            for name, child in list(parent.named_children()):
-                if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
-                    setattr(parent, name, QuantLinear(child, None, 0.0, w_bits, a_bits, group_size))
-                    n += 1
+    for parent in list(model.modules()):
+        for name, child in list(parent.named_children()):
+            if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
+                setattr(parent, name, QuantLinear(child, w_bits=w_bits, a_bits=a_bits, group_size=group_size))
+                n += 1
     return n
 
 

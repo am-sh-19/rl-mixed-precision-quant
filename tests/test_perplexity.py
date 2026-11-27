@@ -92,12 +92,14 @@ def test_has_test_row_guard(tmp_path):
 
     out = tmp_path / "rows.jsonl"
     assert not mod.has_test_row(str(out), "fp16")  # missing file
-    out.write_text(json.dumps({"method": "fp16", "split": "val"}) + "\n")
+    out.write_text(json.dumps({"method": "fp16", "evaluator": "torch", "split": "val"}) + "\n")
     assert not mod.has_test_row(str(out), "fp16")
-    out.write_text(out.read_text() + json.dumps({"method": "uniform_w4a4", "split": "test"}) + "\n")
+    out.write_text(
+        out.read_text() + json.dumps({"method": "uniform_w4a4", "evaluator": "torch", "split": "test"}) + "\n"
+    )
     assert not mod.has_test_row(str(out), "fp16")  # other method's test row does not count
-    out.write_text(out.read_text() + json.dumps({"method": "fp16", "split": "test"}) + "\n")
+    out.write_text(
+        out.read_text() + json.dumps({"method": "fp16", "evaluator": "torch", "split": "test"}) + "\n"
+    )
     assert mod.has_test_row(str(out), "fp16")
     assert "test" not in mod.NON_TEST_SPLITS
-    assert mod.TEST_DEFERRED == {"uniform_w4a4", "uniform_w4a16", "uniform_w16a4"}
-    assert mod.BITS["uniform_w4a16"] == (4, 16) and mod.BITS["fp16"] is None

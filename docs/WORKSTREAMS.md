@@ -47,6 +47,13 @@ Critical path. B and C are blocked on A5 for real numbers.
 | A5 | `TorchEvaluator` wiring `apply_config` + ppl | Taylor | `run_search.py --evaluator torch --method static` runs | Sun 11/29 |
 | A6 | Calibration stats on 128 x 512 C4 seqs (`calib/salience.py`) | Taylor | `results/salience_tinyllama.json` committed | Sun 11/29 |
 
+**Findings from A2 for A3, A5, C4 and the contract** (uniform W4A4 is 20.1x FP16 on val; W4A16 is 1.10x, W16A4 is 14.65x):
+
+- Weight exceptions have at most about 1 ppl of headroom on val (W4A16 vs FP16); the activation side carries the gap. Plan the weights-only ablation and the "joint" claim around that.
+- `QuantLinear` keeps only the quantized weight, and `apply_uniform_quant` mutates in place. A3 needs the FP16 channels and A5 must re-quantize per config: keep the FP16 weight in `QuantLinear` or deep-copy a cached FP16 model. Do not build `apply_config` on re-calling `apply_uniform_quant`.
+- `QuantLinear` treats `w_bits` / `a_bits` of 16 as "leave unquantized" (diagnostics only). `memory.py` ignores bits (decision A-2) and `config.py` never defined 16; if that convention stays, document it in `config.py` with the other two.
+- The three FP16 rows from the rerun (commit e70eb1e) record `w_bits=4, a_bits=4` in `config`, written by the pre-A2 script. They are FP16 (`meta.dtype=float16`). The file is append-only, so it is not rewritten.
+
 Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs chat), **A-2** memory accounting in `memory.py` (especially how activation-path bytes count against the budget), **A-3** whether protected channels are removed from the 4-bit path or added as a correction, **A-4** size of `val_subset` (sets how many configs the search can afford).
 
 ## Block B: Search
@@ -73,6 +80,8 @@ Decisions: **B-1** one action per block vs per linear, **B-2** latency weight in
 | C4 | Figures (`scripts/make_figures.py`) | _unclaimed_ | Main results figure from real rows | Mon 11/30 |
 | C5 | Method figures with A and B (two exception paths, RL loop) | _unclaimed_ | In the poster | Sat 11/28 |
 | C6 | Content freeze, export PDF, submit to Canvas | _unclaimed_ | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
+
+Reference rows for C4: FP16 and uniform W4A4 live in `results/final_fp16.jsonl` and `results/final_uniform_w4a4.jsonl`, with `budget_frac=0.0` (budget-independent). `make_figures.py` reads one file (`runs.jsonl`), builds one figure per distinct `budget_frac` (it would emit a stray `pareto_0pct`), and draws the first `is_final` `uniform_w4a4` row. Make it read the final files, skip budget 0 when enumerating figures, and pick reference rows by split (fp16 is final on `test`, uniform_w4a4 on `val` until its test row is scored).
 
 Figure note for C4: every method spends close to the full budget, so a scatter of ppl vs exception memory collapses into one column (the stub run shows it). The main figure should be a dot plot of ppl by method at each budget, with uniform W4A4 and FP16 as reference lines.
 

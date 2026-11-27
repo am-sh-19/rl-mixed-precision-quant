@@ -1,6 +1,6 @@
-"""W4A4 linear with two FP16 exception paths (owner: A, tasks A2, A3 and A4).
+"""W4A4 linear with two FP16 exception paths (owner: A, tasks A2, A3 and A4; A3/A4 pending).
 
-y = Q4(x_inlier) @ Q4(W)^T                          # main 4-bit path          (A2, done)
+y = Q4(x_inlier) @ Q4(W)^T                          # main 4-bit path
   + x[:, w_idx] @ W_fp16[:, w_idx]^T  (minus its 4-bit share)   # A3: salient weight channels, static
   + x_outlier_fp16 @ deq(W)^T                       # A4: per-token top-k activation outliers, dynamic
 
@@ -41,9 +41,11 @@ class QuantLinear(nn.Module):
             raise NotImplementedError("A4: FP16 activation-outlier path")
         self.a_bits = a_bits
         with torch.no_grad():
-            weight = linear.weight.detach().clone()
+            weight = linear.weight.detach()
             if w_bits < FULL_PRECISION_BITS:
                 weight = quantize_weight_per_group(weight, w_bits, group_size)
+            else:
+                weight = weight.clone()  # own the buffer; the quantizer already returns a new tensor
             self.register_buffer("weight", weight)
             bias = linear.bias.detach().clone() if linear.bias is not None else None
             self.register_buffer("bias", bias)

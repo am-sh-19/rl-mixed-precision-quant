@@ -16,3 +16,4 @@ poster/*.out
 poster/*.snm
 poster/*.toc
 poster/figures/*_STUB.png
+*.zip

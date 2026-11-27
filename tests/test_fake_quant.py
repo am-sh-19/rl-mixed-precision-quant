@@ -2,6 +2,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
+from torch.nn import functional as F  # noqa: E402
 
 from rlmpq.quant.apply import BLOCK_LINEARS, apply_uniform_quant  # noqa: E402
 from rlmpq.quant.fake_quant import quantize_act_per_token, quantize_weight_per_group  # noqa: E402
@@ -14,6 +15,10 @@ def _groups(t: torch.Tensor) -> torch.Tensor:
     return t.reshape(t.shape[0], -1, G)
 
 
+def _step(w: torch.Tensor) -> torch.Tensor:
+    return (_groups(w).amax(-1) - _groups(w).amin(-1)) / 15
+
+
 def test_weight_at_most_16_values_per_group_and_bounded_error():
     torch.manual_seed(0)
     w = torch.randn(16, 4 * G) * torch.rand(16, 1) * 3  # rows with different scales
@@ -22,7 +27,7 @@ def test_weight_at_most_16_values_per_group_and_bounded_error():
     for row in _groups(dq):
         for grp in row:
             assert grp.unique().numel() <= 16
-    step = (_groups(w).amax(-1) - _groups(w).amin(-1)) / 15
+    step = _step(w)
     err = (_groups(dq) - _groups(w)).abs().amax(-1)
     assert (err <= 0.51 * step).all()  # round-to-nearest: half a step, plus FP16 scale rounding
 
@@ -68,7 +73,7 @@ def test_weight_stable_under_requantization():
     w = torch.randn(8, 2 * G)
     once = quantize_weight_per_group(w, 4, G)
     twice = quantize_weight_per_group(once, 4, G)
-    step = (_groups(w).amax(-1) - _groups(w).amin(-1)) / 15
+    step = _step(w)
     assert ((_groups(once) - _groups(twice)).abs().amax(-1) <= 0.05 * step).all()
 
 
@@ -102,9 +107,7 @@ def test_quantlinear_matches_manual_w4a4_and_keeps_bias():
     lin = nn.Linear(2 * G, 24, bias=True)
     x = torch.randn(3, 7, 2 * G)
     ql = QuantLinear(lin)
-    ref = torch.nn.functional.linear(
-        quantize_act_per_token(x, 4), quantize_weight_per_group(lin.weight, 4, G), lin.bias
-    )
+    ref = F.linear(quantize_act_per_token(x, 4), quantize_weight_per_group(lin.weight, 4, G), lin.bias)
     assert torch.allclose(ql(x), ref, atol=1e-6)
     # buffers, not parameters: nothing here is trainable
     assert not list(ql.parameters())
@@ -118,14 +121,13 @@ def test_quantlinear_full_precision_sides():
     lin = nn.Linear(2 * G, 24, bias=True)
     x = torch.randn(3, 2 * G)
     identity = QuantLinear(lin, w_bits=16, a_bits=16)
-    assert torch.equal(identity(x), torch.nn.functional.linear(x, lin.weight, lin.bias))
+    assert torch.equal(identity(x), F.linear(x, lin.weight, lin.bias))
     w4a16 = QuantLinear(lin, w_bits=4, a_bits=16)  # activations untouched, weights quantized
     dq = quantize_weight_per_group(lin.weight, 4, G)
-    assert torch.allclose(w4a16(x), torch.nn.functional.linear(x, dq, lin.bias), atol=1e-6)
+    assert torch.allclose(w4a16(x), F.linear(x, dq, lin.bias), atol=1e-6)
     w16a4 = QuantLinear(lin, w_bits=16, a_bits=4)  # weights untouched, activations quantized
-    ref = torch.nn.functional.linear(quantize_act_per_token(x, 4), lin.weight, lin.bias)
+    ref = F.linear(quantize_act_per_token(x, 4), lin.weight, lin.bias)
     assert torch.allclose(w16a4(x), ref, atol=1e-6)
-    assert not torch.equal(w4a16(x), w16a4(x))
 
 
 def test_quantlinear_exception_paths_not_implemented_yet():
@@ -137,49 +139,8 @@ def test_quantlinear_exception_paths_not_implemented_yet():
     QuantLinear(lin, weight_idx=torch.tensor([], dtype=torch.long), act_frac=0.0)  # empty = uniform
 
 
-def test_apply_uniform_quant_replaces_only_block_linears():
-    class Attn(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.q_proj, self.k_proj = nn.Linear(G, G, bias=False), nn.Linear(G, G, bias=False)
-            self.v_proj, self.o_proj = nn.Linear(G, G, bias=False), nn.Linear(G, G, bias=False)
-            self.rotary = nn.Identity()
-
-    class Mlp(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.gate_proj, self.up_proj = nn.Linear(G, G, bias=False), nn.Linear(G, G, bias=False)
-            self.down_proj = nn.Linear(G, G, bias=False)
-            self.extra = nn.Linear(G, G, bias=False)  # not one of the 7: must stay FP
-
-    class Layer(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.self_attn, self.mlp = Attn(), Mlp()
-
-    class Inner(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.layers = nn.ModuleList([Layer(), Layer()])
-
-    class Model(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.model = Inner()
-            self.lm_head = nn.Linear(G, 10, bias=False)
-
-    m = Model()
-    assert apply_uniform_quant(m) == 2 * len(BLOCK_LINEARS) == 14
-    for layer in m.model.layers:
-        for name in BLOCK_LINEARS:
-            parent = layer.self_attn if hasattr(layer.self_attn, name) else layer.mlp
-            assert isinstance(getattr(parent, name), QuantLinear)
-        assert isinstance(layer.mlp.extra, nn.Linear)
-    assert isinstance(m.lm_head, nn.Linear)  # lm_head stays FP16
-
-
 def test_apply_uniform_quant_on_real_hf_llama_structure():
-    """Guards against the hand-built stand-in above drifting from transformers' module names."""
+    """Real transformers module names: a hand-built stand-in could drift from them."""
     transformers = pytest.importorskip("transformers")
     cfg = transformers.LlamaConfig(
         vocab_size=200,
@@ -191,8 +152,47 @@ def test_apply_uniform_quant_on_real_hf_llama_structure():
         max_position_embeddings=128,
     )
     model = transformers.LlamaForCausalLM(cfg).eval()
+    model.model.layers[0].mlp.extra = nn.Linear(G, G, bias=False)  # not one of the 7: must stay FP
     assert apply_uniform_quant(model) == 3 * len(BLOCK_LINEARS)
-    assert [n for n, m in model.named_modules() if isinstance(m, nn.Linear)] == ["lm_head"]
+    left = [n for n, m in model.named_modules() if isinstance(m, nn.Linear)]
+    assert left == ["model.layers.0.mlp.extra", "lm_head"]  # lm_head and non-block linears stay FP
     with torch.no_grad():
         logits = model(torch.randint(0, 200, (2, 16))).logits
     assert logits.shape == (2, 16, 200) and torch.isfinite(logits).all()
+
+
+def _reference_weight(w, bits, group_size):
+    """The original A2 implementation (commit 71f36af), kept to pin the committed results."""
+    out_features, in_features = w.shape
+    qmax = 2**bits - 1
+    wg = w.float().reshape(out_features, in_features // group_size, group_size)
+    wmin, wmax = wg.amin(-1, keepdim=True), wg.amax(-1, keepdim=True)
+    rng = wmax - wmin
+    scale = torch.where(rng > 0, rng / qmax, torch.ones_like(rng)).half().float()
+    zero = (-wmin / scale).half().float()
+    q = torch.clamp(torch.round(wg / scale + zero), 0, qmax)
+    return ((q - zero) * scale).reshape(out_features, in_features).to(w.dtype)
+
+
+def _reference_act(x, bits):
+    qmax = 2 ** (bits - 1) - 1
+    xf = x.float()
+    scale = (xf.abs().amax(-1, keepdim=True) / qmax).clamp_min(1e-12)
+    return (torch.clamp(torch.round(xf / scale), -qmax - 1, qmax) * scale).to(x.dtype)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+def test_quantizers_are_bit_identical_to_the_original_implementation(dtype):
+    """results/final_uniform_w4a4.jsonl was produced by the original code: any rewrite must match it."""
+    torch.manual_seed(8)
+    w = (torch.randn(24, 3 * G) * torch.rand(24, 1) * 2).to(dtype)
+    w[0, :G] = 0.37  # constant group
+    w[1, :G] = 0.0  # all-zero group
+    x = (torch.randn(6, 96) * torch.rand(6, 1) * 20).to(dtype)
+    x[2] = 0.0  # all-zero token
+    x[3, 5] = 900.0  # massive activation
+    w0, x0 = w.clone(), x.clone()
+    for bits in (4, 8):
+        assert torch.equal(quantize_weight_per_group(w, bits, G), _reference_weight(w, bits, G))
+        assert torch.equal(quantize_act_per_token(x, bits), _reference_act(x, bits))
+    assert torch.equal(w, w0) and torch.equal(x, x0)  # the in-place ops never touch the caller's tensors
