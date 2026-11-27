@@ -2,6 +2,7 @@
 
 Colab:  python scripts/run_fp16_baseline.py                      # val_subset + val
         python scripts/run_fp16_baseline.py --include-test       # final row, run ONCE
+        python scripts/run_fp16_baseline.py --seq-len 2048 --splits val   # sanity check, not logged
 Prints seconds per split: use the val_subset time to settle DECISION A-4.
 """
 
@@ -19,11 +20,21 @@ def main():
     p.add_argument("--out", default="results/runs.jsonl")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument(
+        "--seq-len",
+        type=int,
+        default=SEQ_LEN,
+        help="non-default = sanity check against published long-context ppl: printed, never logged",
+    )
+    p.add_argument("--splits", nargs="+", default=["val_subset", "val"], choices=["val_subset", "val"])
+    p.add_argument(
         "--include-test",
         action="store_true",
         help="also score the held-out test split. Final numbers only, once.",
     )
     a = p.parse_args()
+    log = a.seq_len == SEQ_LEN
+    if a.include_test and not log:
+        p.error("--include-test requires the default --seq-len")
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -34,10 +45,13 @@ def main():
 
     cfg = QuantConfig.uniform(0.0)
     cfg.meta = {"method": "fp16", "seq_len": SEQ_LEN, "val_subset_windows": VAL_SUBSET_WINDOWS}
-    for split in ["val_subset", "val"] + (["test"] if a.include_test else []):
+    for split in a.splits + (["test"] if a.include_test else []):
         t0 = time.time()
-        ppl = wikitext2_ppl(model, tok, split, SEQ_LEN, a.batch_size)
+        ppl = wikitext2_ppl(model, tok, split, a.seq_len, a.batch_size)
         dt = time.time() - t0
+        print(f"fp16 {split} seq_len={a.seq_len}: ppl={ppl:.3f} ({dt:.1f}s on {a.device})")
+        if not log:
+            continue
         log_result(
             RunRecord(
                 method="fp16",
@@ -53,7 +67,6 @@ def main():
             ),
             a.out,
         )
-        print(f"fp16 {split}: ppl={ppl:.3f} ({dt:.1f}s on {a.device})")
 
 
 if __name__ == "__main__":
