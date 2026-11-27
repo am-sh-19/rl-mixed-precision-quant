@@ -10,6 +10,8 @@ because memory.py counts them as one FP16 scale and one FP16 zero per group.
 
 import torch
 
+FP16_MAX = 65504.0
+
 
 def quantize_weight_per_group(w: torch.Tensor, bits: int = 4, group_size: int = 128) -> torch.Tensor:
     """Asymmetric per-group quantization along in_features. Returns dequantized weight (w.dtype).
@@ -26,7 +28,10 @@ def quantize_weight_per_group(w: torch.Tensor, bits: int = 4, group_size: int = 
     rng = wmax - wmin
     scale = torch.where(rng > 0, rng / qmax, torch.ones_like(rng))  # constant group: any scale is exact
     scale = scale.half().float()
-    zero = (-wmin / scale).half().float()  # real-valued FP16 zero-point: wmin maps to level 0
+    # Real-valued FP16 zero-point: wmin maps to level 0. The clamp keeps it finite for a group far from
+    # zero with a tiny range (it saturates, so that group quantizes poorly but never becomes inf);
+    # it never binds for zero-centred weights, so results are unchanged there.
+    zero = (-wmin / scale).clamp(-FP16_MAX, FP16_MAX).half().float()
     q = wg / scale  # promotes to fp32: the only full-size temporary, then updated in place
     q.add_(zero).round_().clamp_(0, qmax).sub_(zero).mul_(scale)
     return q.reshape(out_features, in_features).to(w.dtype)

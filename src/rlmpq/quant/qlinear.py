@@ -14,9 +14,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .bits import FULL_PRECISION_BITS
 from .fake_quant import quantize_act_per_token, quantize_weight_per_group
-
-FULL_PRECISION_BITS = 16  # w_bits / a_bits of 16 leaves that side unquantized (W4A16 / W16A4 diagnostics)
 
 
 class QuantLinear(nn.Module):

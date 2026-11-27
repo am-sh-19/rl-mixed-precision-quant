@@ -80,26 +80,48 @@ def test_wikitext2_ppl_scoring_loop(monkeypatch):
     assert perplexity.wikitext2_ppl(NextTokenOracle(), None, "val", seq_len, 2) == pytest.approx(other.ppl)
 
 
-def test_has_test_row_guard(tmp_path):
+def _load_script():
     import importlib.util
-    import json
     from pathlib import Path
 
     path = Path(__file__).resolve().parent.parent / "scripts" / "run_baselines.py"
     spec = importlib.util.spec_from_file_location("run_baselines", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
 
+
+def test_has_row_guard(tmp_path):
+    import json
+
+    mod = _load_script()
     out = tmp_path / "rows.jsonl"
-    assert not mod.has_test_row(str(out), "fp16")  # missing file
-    out.write_text(json.dumps({"method": "fp16", "evaluator": "torch", "split": "val"}) + "\n")
-    assert not mod.has_test_row(str(out), "fp16")
-    out.write_text(
-        out.read_text() + json.dumps({"method": "uniform_w4a4", "evaluator": "torch", "split": "test"}) + "\n"
-    )
-    assert not mod.has_test_row(str(out), "fp16")  # other method's test row does not count
-    out.write_text(
-        out.read_text() + json.dumps({"method": "fp16", "evaluator": "torch", "split": "test"}) + "\n"
-    )
-    assert mod.has_test_row(str(out), "fp16")
+
+    def add(method, split):
+        with out.open("a") as f:
+            f.write(json.dumps({"method": method, "evaluator": "torch", "split": split}) + "\n")
+
+    assert not mod.has_row(str(out), "fp16", "test")  # missing file
+    add("fp16", "val")
+    assert not mod.has_row(str(out), "fp16", "test") and mod.has_row(str(out), "fp16", "val")
+    add("uniform_w4a4", "test")
+    assert not mod.has_row(str(out), "fp16", "test")  # another method's row does not count
+    add("fp16", "test")
+    assert mod.has_row(str(out), "fp16", "test")
     assert "test" not in mod.NON_TEST_SPLITS
+
+
+def test_run_baselines_imports_without_torch():
+    """CI installs no torch: the script's module scope and guards must not need it."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "run_baselines.py"
+    code = (
+        "import sys; sys.modules['torch'] = None; import importlib.util as u; "
+        f"s = u.spec_from_file_location('rb', {str(script)!r}); m = u.module_from_spec(s); "
+        "s.loader.exec_module(m); print('ok', sorted(m.METHODS))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.startswith("ok"), out.stderr

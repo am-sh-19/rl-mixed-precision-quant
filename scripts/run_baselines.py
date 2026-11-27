@@ -18,8 +18,7 @@ import time
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, load_token_ids, wikitext2_eval
 from rlmpq.evaluator import SPLITS
-from rlmpq.quant.apply import apply_uniform_quant
-from rlmpq.quant.qlinear import FULL_PRECISION_BITS as FP
+from rlmpq.quant.bits import FULL_PRECISION_BITS as FP
 from rlmpq.results import RunRecord, load_results, log_result
 
 # (w_bits, a_bits) per method; FP (16) = that side unquantized. w4a16 / w16a4 are diagnostics: they check
@@ -35,8 +34,8 @@ def out_path(method: str) -> str:
     return f"results/final_{method}.jsonl"
 
 
-def has_test_row(path: str, method: str) -> bool:
-    return any(r["method"] == method and r["split"] == "test" for r in load_results(path))
+def has_row(path: str, method: str, split: str) -> bool:
+    return any(r["method"] == method and r["split"] == split for r in load_results(path))
 
 
 def fp16_reference(split: str) -> dict | None:
@@ -76,8 +75,10 @@ def main():
     out = a.out or out_path(a.method)
     if a.include_test and a.method in TEST_DEFERRED:
         p.error(f"{a.method}: test row deferred until the quantizer is frozen (see TEST_DEFERRED).")
-    if a.include_test and has_test_row(out, a.method) and not a.force:
-        p.error(f"{out} already has a {a.method} test row; test is scored once. Use --force to rerun.")
+    wanted = a.splits + (["test"] if a.include_test else [])
+    dup = [s for s in wanted if has_row(out, a.method, s)]
+    if dup and not a.force:  # the file is append-only: a rerun would add a second row to pick from
+        p.error(f"{out} already has {a.method} rows for {dup}. Use --force to append another (test: once).")
     quantized = a.method != "fp16"
     refs = {s: fp16_reference(s) for s in a.splits} if quantized else {}
     missing = [s for s, ref in refs.items() if ref is None]
@@ -86,6 +87,8 @@ def main():
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from rlmpq.quant.apply import apply_uniform_quant  # imports torch: kept out of module scope (CI has none)
 
     tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
     model = AutoModelForCausalLM.from_pretrained(TINYLLAMA.hf_id, torch_dtype=torch.float16)
@@ -100,7 +103,7 @@ def main():
     env["model_commit"] = getattr(model.config, "_commit_hash", None)
     cuda = a.device.startswith("cuda")
 
-    for split in a.splits + (["test"] if a.include_test else []):
+    for split in wanted:
         load_token_ids(tok, split)  # load + tokenize outside the timer: cached in a search loop
         if cuda:
             torch.cuda.synchronize()

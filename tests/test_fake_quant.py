@@ -63,6 +63,12 @@ def test_weight_constant_and_zero_groups_are_exact():
     assert torch.isfinite(dq).all()
 
 
+def test_weight_zero_point_stays_finite_far_from_zero():
+    w = torch.zeros(1, G)
+    w[0] = torch.linspace(50.0, 50.01, G)  # all-positive, tiny range: the raw zero-point overflows FP16
+    assert torch.isfinite(quantize_weight_per_group(w, 4, G)).all()
+
+
 def test_weight_requires_group_multiple():
     with pytest.raises(ValueError):
         quantize_weight_per_group(torch.randn(4, 100), 4, G)
@@ -128,6 +134,23 @@ def test_quantlinear_full_precision_sides():
     w16a4 = QuantLinear(lin, w_bits=16, a_bits=4)  # weights untouched, activations quantized
     ref = F.linear(quantize_act_per_token(x, 4), lin.weight, lin.bias)
     assert torch.allclose(w16a4(x), ref, atol=1e-6)
+
+
+def test_apply_uniform_quant_refuses_a_second_application():
+    class Block(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.q_proj = nn.Linear(G, G, bias=False)
+
+    class Tiny(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.block = Block()
+
+    m = Tiny()
+    assert apply_uniform_quant(m) == 1
+    with pytest.raises(ValueError, match="already contains QuantLinear"):
+        apply_uniform_quant(m)
 
 
 def test_quantlinear_exception_paths_not_implemented_yet():

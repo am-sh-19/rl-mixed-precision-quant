@@ -18,6 +18,8 @@ def apply_uniform_quant(model: nn.Module, w_bits: int = 4, a_bits: int = 4, grou
     cached FP16 model to copy per config, or a QuantLinear that keeps the FP16 weight (A3 needs the
     FP16 channels anyway). Do not build A5 on re-calling this function.
     """
+    if any(isinstance(m, QuantLinear) for m in model.modules()):
+        raise ValueError("model already contains QuantLinear; apply to a freshly loaded FP16 model")
     n = 0
     for parent in list(model.modules()):
         for name, child in list(parent.named_children()):

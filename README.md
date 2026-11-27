@@ -33,7 +33,7 @@ On a Colab GPU (the repo is private: upload a zip that includes `.git`, or clone
 
 ```bash
 pip install -e ".[model,dev]"
-python -m pytest -q                                   # 13 tests (the torch scoring test runs on Colab)
+python -m pytest -q                                   # torch-gated tests are skipped without torch
 python scripts/check_ppl_reference.py                 # independent reference, val only; expect PASS
 python scripts/run_baselines.py --method fp16 --include-test   # appends to results/final_fp16.jsonl
 python scripts/run_baselines.py --method uniform_w4a4           # A2: results/final_uniform_w4a4.jsonl
