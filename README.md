@@ -2,7 +2,7 @@
 
 MIT 6.5940 (TinyML and Efficient Deep Learning) final project. Team Quantum Waiters: Steph Xu, Amar Shah, Taylor Pearlman.
 
-TinyLlama 1.1B is quantized to 4-bit weights and activations (W4A4). A fixed FP16 exception budget, 5% or 10% of W4A4 weight memory, protects salient weight channels and activation outliers. A reinforcement-learning policy decides how to split that budget across the 22 decoder blocks. We compare it against static-saliency and random allocations at the same memory cost.
+TinyLlama 1.1B is quantized to 4-bit weights and activations (W4A4): the 154 decoder-block linears, by fake quantization (no kernel, so no deployed memory or latency numbers); embeddings, `lm_head`, attention matmuls and the KV cache stay FP16. A fixed FP16 exception budget, 5% or 10% of W4A4 weight memory, protects salient weight channels and activation outliers. A reinforcement-learning policy decides how to split that budget across the 22 decoder blocks. We compare it against static-saliency and random allocations at the same memory cost.
 
 **Research question:** under a fixed FP16 exception-memory budget, does a joint RL allocation of salient weight channels and activation outliers give lower WikiText-2 perplexity than static-saliency and random allocations?
 

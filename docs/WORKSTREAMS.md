@@ -49,7 +49,7 @@ Critical path. B and C are blocked on A5 for real numbers.
 
 **Findings from A2 for A3, A5, C4 and the contract** (uniform W4A4 is 20.1x FP16 on val; W4A16 is 1.10x, W16A4 is 14.65x):
 
-- Weight exceptions have at most about 1 ppl of headroom on val (W4A16 vs FP16); the activation side carries the gap. Plan the weights-only ablation and the "joint" claim around that.
+- The 2x2 on val (ppl): FP16 10.22, W4A16 11.22, W16A4 149.7, W4A4 205.4. Weight quantization alone costs about 1 ppl (with perfect activations) but is worth about 56 ppl when activations stay 4-bit (205.4 vs 149.7). The two single-side gains sum to more than the total gap, so the sides interact strongly; do not read "1 ppl" as the weight headroom at a 5-10% budget. Activations dominate the gap, so the "joint allocation" claim is a hypothesis with a null to report ("activation-only RL matches joint RL"), not a given. The weight/activation exchange rate depends on `REF_TOKENS` (decision A-2): sweep it.
 - `QuantLinear` keeps only the quantized weight, and `apply_uniform_quant` mutates in place. A3 needs the FP16 channels and A5 must re-quantize per config: keep the FP16 weight in `QuantLinear` or deep-copy a cached FP16 model. Do not build `apply_config` on re-calling `apply_uniform_quant`.
 - `QuantLinear` treats `w_bits` / `a_bits` of 16 as "leave unquantized" (diagnostics only). `memory.py` ignores bits (decision A-2) and `config.py` never defined 16; if that convention stays, document it in `config.py` with the other two.
 - The three FP16 rows from the rerun (commit e70eb1e) record `w_bits=4, a_bits=4` in `config`, written by the pre-A2 script. They are FP16 (`meta.dtype=float16`). The file is append-only, so it is not rewritten.
