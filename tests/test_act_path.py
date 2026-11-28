@@ -148,3 +148,32 @@ def test_apply_uniform_quant_with_act_frac_on_a_real_hf_llama(tiny_llama):
     with torch.no_grad():
         logits = model(torch.randint(0, 200, (2, 16))).logits
     assert torch.isfinite(logits).all()
+
+
+def test_random_control_depends_only_on_its_seed_when_reset_before_each_split():
+    """A sweep resumed after one split must reproduce the uninterrupted run (the sweep resets per split)."""
+    torch.manual_seed(5)
+    lin = nn.Linear(256, 16, bias=False)
+    split_a = _heavy_tokens(tokens=8, width=256, seed=1).reshape(2, 4, 256)
+    split_b = _heavy_tokens(tokens=8, width=256, seed=2).reshape(2, 4, 256)
+
+    def evaluate(ql, x):
+        ql.set_activation_path(0.05, "random", seed=0)  # what run_act_path.py does before every split
+        return ql(x)
+
+    full = QuantLinear(lin)
+    evaluate(full, split_a)
+    after_full = evaluate(full, split_b)
+    resumed = QuantLinear(lin)
+    assert torch.equal(after_full, evaluate(resumed, split_b))  # split A was skipped, B is unchanged
+    # without the reset the stream just continues, which is why the script must not rely on it
+    no_reset = QuantLinear(lin)
+    no_reset.set_activation_path(0.05, "random", seed=0)
+    no_reset(split_a)
+    assert not torch.equal(no_reset(split_b), after_full)
+
+
+def test_invalid_outlier_selection_fails_at_configuration_time():
+    ql = QuantLinear(nn.Linear(256, 8, bias=False))
+    with pytest.raises(ValueError, match="unknown outlier selection"):
+        ql.set_activation_path(0.01, "median")

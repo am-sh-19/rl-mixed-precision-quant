@@ -69,6 +69,8 @@ class QuantLinear(nn.Module):
 
         k = round(act_frac * in_features), the rounding memory.py uses. Resets the random control's
         generator, so repeated evaluations of the same setting see the same random picks."""
+        if select not in ("topk", "random"):
+            raise ValueError(f"unknown outlier selection {select!r}; expected 'topk' or 'random'")
         if act_frac and self.a_bits >= FULL_PRECISION_BITS:
             raise ValueError("outlier channels need quantized activations (a_bits < 16)")
         self.act_k = round(act_frac * self.in_features)
@@ -93,7 +95,8 @@ class QuantLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.a_bits < FULL_PRECISION_BITS:
-            if self.act_k and self.act_select == "random" and self._generator is None:
-                self._generator = torch.Generator(device=x.device).manual_seed(self.act_seed)
+            if self.act_k and self.act_select == "random":
+                if self._generator is None or self._generator.device != x.device:
+                    self._generator = torch.Generator(device=x.device).manual_seed(self.act_seed)
             x = quantize_act_per_token(x, self.a_bits, self.act_k, self.act_select, self._generator)
         return F.linear(x, self.weight, self.bias)

@@ -125,7 +125,7 @@ def main():
             if not splits:
                 continue
             method = f"act_path_{sel}"
-            for m in quant:
+            for m in quant:  # configure first: the byte check below counts the active path
                 m.set_activation_path(frac, "random" if sel == "random" else "topk", seed or 0)
             for m in quant:
                 width = m.in_features
@@ -138,6 +138,8 @@ def main():
             assert abs(measured - expected) <= 0.01 * max(expected, 1), (measured, expected)
             row_cfg = dataclasses.replace(cfg, w_bits=w_bits, a_bits=4)
             for split in splits:
+                for m in quant:  # reseed before EVERY evaluation: a resumed run must match a full one
+                    m.set_activation_path(frac, "random" if sel == "random" else "topk", seed or 0)
                 t0 = time.time()
                 res = wikitext2_eval(model, tok, split, SEQ_LEN, a.batch_size)
                 dt = time.time() - t0
