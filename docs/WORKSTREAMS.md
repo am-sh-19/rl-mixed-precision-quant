@@ -56,6 +56,8 @@ Critical path. B and C are blocked on A5 for real numbers.
 
 Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs chat), **A-2** memory accounting in `memory.py` (especially how activation-path bytes count against the budget), **A-3** whether protected channels are removed from the 4-bit path or added as a correction, **A-4** size of `val_subset` (sets how many configs the search can afford).
 
+**A-3 decided (A3):** protected input channels keep their exact FP16 weight columns and are excluded from every quantization group's min/max (so outliers do not stretch the others' scale); the tensor stays dense and their input activations stay 4-bit. The only extra memory is the FP16 sidecar (out_features x 2 B per channel) plus an int32 index, which is exactly what `memory.py` counts, so `memory.py` is unchanged. `QuantLinear.exception_bytes()` is asserted against `memory.exception_bytes` (tests, and at runtime in the sweep). Channel scores are pluggable (`quant/channels.py`): A3 uses data-free column norms and a random control; A6 adds AWQ-style scores. Protecting a channel's activations in FP16 would be a separate, uncounted memory cost and was not chosen.
+
 ## Block B: Search
 
 | # | Task | Owner | Done when | Target |

@@ -1,16 +1,30 @@
 """Apply a QuantConfig to a fresh FP16 model (owner: A, tasks A2 and A5)."""
 
+from collections.abc import Callable
+
+import torch
 from torch import nn
 
 from ..config import TINYLLAMA, QuantConfig
+from .channels import select_channels, weight_norm_scores
 from .qlinear import QuantLinear
 
 # The linears inside one decoder block that are quantized (embeddings and lm_head stay FP16).
 BLOCK_LINEARS = frozenset(lin.name for lin in TINYLLAMA.linears)
 
 
-def apply_uniform_quant(model: nn.Module, w_bits: int = 4, a_bits: int = 4, group_size: int = 128) -> int:
+def apply_uniform_quant(
+    model: nn.Module,
+    w_bits: int = 4,
+    a_bits: int = 4,
+    group_size: int = 128,
+    weight_frac: float = 0.0,
+    scores_fn: Callable[[torch.Tensor], torch.Tensor] = weight_norm_scores,
+) -> int:
     """Replace every decoder-block linear with a QuantLinear, IN PLACE. Returns how many were replaced.
+
+    `weight_frac` > 0 protects that fraction of each linear's input channels (A3), chosen by
+    `scores_fn(weight)`; the same fraction in every layer. A5's apply_config will set it per layer.
 
     Quantizes the weights currently in `model`, so call it on a freshly loaded FP16 model and never
     on one that was already quantized (that would quantize twice). QuantLinear keeps only the
@@ -24,7 +38,8 @@ def apply_uniform_quant(model: nn.Module, w_bits: int = 4, a_bits: int = 4, grou
     for parent in list(model.modules()):
         for name, child in list(parent.named_children()):
             if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
-                setattr(parent, name, QuantLinear(child, w_bits=w_bits, a_bits=a_bits, group_size=group_size))
+                idx = select_channels(scores_fn(child.weight), weight_frac) if weight_frac else None
+                setattr(parent, name, QuantLinear(child, idx, 0.0, w_bits, a_bits, group_size))
                 n += 1
     return n
 

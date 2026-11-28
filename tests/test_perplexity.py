@@ -111,17 +111,18 @@ def test_has_row_guard(tmp_path):
     assert "test" not in mod.NON_TEST_SPLITS
 
 
-def test_run_baselines_imports_without_torch():
-    """CI installs no torch: the script's module scope and guards must not need it."""
+@pytest.mark.parametrize("name", ["run_baselines", "run_weight_path"])
+def test_scripts_import_without_torch(name):
+    """CI installs no torch: the scripts' module scope must not need it."""
     import subprocess
     import sys
     from pathlib import Path
 
-    script = Path(__file__).resolve().parent.parent / "scripts" / "run_baselines.py"
+    script = Path(__file__).resolve().parent.parent / "scripts" / f"{name}.py"
     code = (
         "import sys; sys.modules['torch'] = None; import importlib.util as u; "
         f"s = u.spec_from_file_location('rb', {str(script)!r}); m = u.module_from_spec(s); "
-        "s.loader.exec_module(m); print('ok', sorted(m.METHODS))"
+        "s.loader.exec_module(m); print('ok')"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout.startswith("ok"), out.stderr

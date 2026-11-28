@@ -12,11 +12,11 @@ val_subset time to settle DECISION A-4. Cross-check of the harness: scripts/chec
 """
 
 import argparse
-import platform
 import time
 
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, load_token_ids, wikitext2_eval
+from rlmpq.eval.provenance import environment, fp16_reference, out_path
 from rlmpq.evaluator import SPLITS
 from rlmpq.quant.bits import FULL_PRECISION_BITS as FP
 from rlmpq.results import RunRecord, load_results, log_result
@@ -34,32 +34,8 @@ TEST_DEFERRED = set(METHODS) - {"fp16"}  # no test row until the quantizer is fr
 FINAL = {("fp16", "test"), ("uniform_w4a4", "val")}  # the (method, split) rows figures treat as results
 
 
-def out_path(method: str) -> str:
-    return f"results/final_{method}.jsonl"
-
-
 def has_row(path: str, method: str, split: str) -> bool:
     return any(r["method"] == method and r["split"] == split for r in load_results(path))
-
-
-def fp16_reference(split: str) -> dict | None:
-    """Latest committed fp16 row for `split` (the file is append-only)."""
-    rows = [r for r in load_results(out_path("fp16")) if r["method"] == "fp16" and r["split"] == split]
-    return max(rows, key=lambda r: r["timestamp"]) if rows else None
-
-
-def environment() -> dict:
-    import datasets
-    import torch
-    import transformers
-
-    return {
-        "torch": torch.__version__,
-        "transformers": transformers.__version__,
-        "datasets": datasets.__version__,
-        "python": platform.python_version(),
-        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-    }
 
 
 def main():

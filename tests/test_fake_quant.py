@@ -153,10 +153,8 @@ def test_apply_uniform_quant_refuses_a_second_application():
         apply_uniform_quant(m)
 
 
-def test_quantlinear_exception_paths_not_implemented_yet():
+def test_quantlinear_activation_exception_path_not_implemented_yet():
     lin = nn.Linear(G, 8, bias=False)
-    with pytest.raises(NotImplementedError, match="A3"):
-        QuantLinear(lin, weight_idx=torch.tensor([0, 1]))
     with pytest.raises(NotImplementedError, match="A4"):
         QuantLinear(lin, act_frac=0.01)
     QuantLinear(lin, weight_idx=torch.tensor([], dtype=torch.long), act_frac=0.0)  # empty = uniform
