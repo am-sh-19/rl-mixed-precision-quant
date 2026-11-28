@@ -49,11 +49,13 @@ flowchart LR
 |---|---|---|---|
 | `config.py` | all | Model shape, `QuantConfig`, action grid, budgets | Done |
 | `memory.py` | A | Bytes per allocation; the budget is enforced with these numbers | Done, decision A-2 open |
-| `evaluator.py` | all | `Evaluator` protocol; `StubEvaluator` (synthetic); `TorchEvaluator` (real) | Stub done, real is A5 |
+| `evaluator.py` | all | `Evaluator` protocol; `StubEvaluator` (synthetic); `get_evaluator`, which imports the real `eval/torch_evaluator.py` lazily | Stub done; real evaluator code done (A5), Colab parity check pending |
 | `results.py` | C | `RunRecord` schema, `runs.jsonl` append/load, stub filter | Done |
-| `quant/` | A | W4A4 fake quant, `QuantLinear`, FP16 weight-channel sidecar (+ `channels.py` selection), per-token FP16 activation outliers | A2, A3 and A4 code done; A5 (`apply_config`) stub |
+| `quant/` | A | W4A4 fake quant, `QuantLinear`, FP16 weight-channel sidecar (+ `channels.py` selection), per-token FP16 activation outliers | A2, A3 and A4 done; `apply_config` (A5) builds a per-layer quantized copy of the cached FP16 model; `apply_uniform_quant` is the uniform special case |
 | `calib/` | A | C4 calibration windows (recipe + hash committed, no text), per-channel AWQ-style scores, activation-outlier evidence, per-layer `SalienceStats` | A6 done; artifacts committed (`results/calib_c4_index.json`, `channel_scores_tinyllama.npz`, `salience_tinyllama.json`, `act_outliers_tinyllama.json`) |
 | `eval/perplexity.py` | A | WikiText-2 ppl on val_subset (first 64 windows) / val / test; 512-token windows, token-weighted | Done (A1): FP16 rows in `results/final_fp16.jsonl`; val_subset size is provisional (A-4) |
+| `eval/torch_evaluator.py` | A | `TorchEvaluator`: loads TinyLlama once, `apply_config` per config from the cached FP16 model, A6 AWQ-style channel scores, results cached by `cfg.key()` and split, byte check against `memory.py` (1%) and token-hash check against the fp16 row on every evaluation | A5 code done; `scripts/check_torch_evaluator.py` reproduces committed rows on Colab |
+| `scripts/check_torch_evaluator.py` | A | Scores uniform W4A4, W4A4 + act 0.5% and AWQ 0.5% + act 0.5% through `TorchEvaluator` and compares with the committed A2/A4 rows (1e-4 relative); prints seconds per evaluation | A5, to run on Colab |
 | `eval/hellaswag.py`, `eval/systems.py` | C | HellaSwag, latency, tokens/s, peak memory | Stubs |
 | `rl/env.py` | B | Gymnasium env: 7-float state, 25 actions, AMC-style clipping, reward at block 22 | Done (on stub) |
 | `rl/train_ppo.py` | B | MaskablePPO training and logging | Stub |

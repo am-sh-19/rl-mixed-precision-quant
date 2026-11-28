@@ -25,7 +25,7 @@ uv venv && uv pip install -e ".[dev]"           # core + tests, no torch
 .venv/bin/python scripts/make_figures.py --allow-stub   # watermarked STUB
 ```
 
-For model work (Colab Pro or a Mac with MPS): `uv pip install -e ".[model,rl,dev]"`, then pass `--evaluator torch` once A5 lands.
+For model work (Colab Pro or a Mac with MPS): `uv pip install -e ".[model,rl,dev]"`, then pass `--evaluator torch` (e.g. `python scripts/run_search.py --method static --budget 0.05 --evaluator torch`; `python scripts/check_torch_evaluator.py` first checks it against the committed rows).
 
 ### Reproduce the FP16 baseline (A1)
 
