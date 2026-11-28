@@ -36,13 +36,15 @@ def apply_uniform_quant(
     a_bits: int = 4,
     group_size: int = 128,
     weight_frac: float = 0.0,
+    act_frac: float = 0.0,
     scores_fn: Callable[[torch.Tensor, str], torch.Tensor] = weight_norm_scores,
 ) -> int:
     """Replace every decoder-block linear with a QuantLinear, IN PLACE. Returns how many were replaced.
 
     `weight_frac` > 0 protects that fraction of each linear's input channels (A3), chosen by
     `scores_fn(weight, key)` with key like "model.layers.3.self_attn.q_proj"; the same fraction in
-    every layer. A5's apply_config will set it per layer.
+    every layer. `act_frac` > 0 keeps that fraction of each token's input channels in FP16 (A4), also the
+    same in every layer. A5's apply_config will set both per layer.
 
     Quantizes the weights currently in `model`, so call it on a freshly loaded FP16 model and never
     on one that was already quantized (that would quantize twice). QuantLinear keeps only the
@@ -59,7 +61,12 @@ def apply_uniform_quant(
                 key = f"{parent_name}.{name}" if parent_name else name
                 idx = select_channels(scores_fn(child.weight, key), weight_frac) if weight_frac else None
                 quant = QuantLinear(
-                    child, weight_idx=idx, w_bits=w_bits, a_bits=a_bits, group_size=group_size
+                    child,
+                    weight_idx=idx,
+                    act_frac=act_frac,
+                    w_bits=w_bits,
+                    a_bits=a_bits,
+                    group_size=group_size,
                 )
                 setattr(parent, name, quant)
                 n += 1

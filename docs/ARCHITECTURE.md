@@ -51,7 +51,7 @@ flowchart LR
 | `memory.py` | A | Bytes per allocation; the budget is enforced with these numbers | Done, decision A-2 open |
 | `evaluator.py` | all | `Evaluator` protocol; `StubEvaluator` (synthetic); `TorchEvaluator` (real) | Stub done, real is A5 |
 | `results.py` | C | `RunRecord` schema, `runs.jsonl` append/load, stub filter | Done |
-| `quant/` | A | W4A4 fake quant, `QuantLinear`, FP16 weight-channel sidecar (+ `channels.py` selection), FP16 activation-outlier residual | A2 and A3 done; A4 (activation path) and A5 (`apply_config`) stubs |
+| `quant/` | A | W4A4 fake quant, `QuantLinear`, FP16 weight-channel sidecar (+ `channels.py` selection), per-token FP16 activation outliers | A2, A3 and A4 code done; A5 (`apply_config`) stub |
 | `calib/` | A | C4 calibration windows (recipe + hash committed, no text), per-channel AWQ-style scores, activation-outlier evidence, per-layer `SalienceStats` | A6 done; artifacts committed (`results/calib_c4_index.json`, `channel_scores_tinyllama.npz`, `salience_tinyllama.json`, `act_outliers_tinyllama.json`) |
 | `eval/perplexity.py` | A | WikiText-2 ppl on val_subset (first 64 windows) / val / test; 512-token windows, token-weighted | Done (A1): FP16 rows in `results/final_fp16.jsonl`; val_subset size is provisional (A-4) |
 | `eval/hellaswag.py`, `eval/systems.py` | C | HellaSwag, latency, tokens/s, peak memory | Stubs |
@@ -64,6 +64,7 @@ flowchart LR
 | `scripts/run_weight_path.py` | A | A3 sweep: uniform `weight_frac` in every layer, protected channels by AWQ-style (A6) vs weight-norm score vs a seeded per-layer random control (`random_layer`; legacy shared-pattern `random` kept for the committed rows), at W4A16 and W4A4; each config built once, sharing the block linears; asserts sidecar bytes against `memory.py`; resumable; diagnostics only | A3 done; awq, act_only, wnorm, random and random_layer rows committed |
 | `scripts/run_calibration.py` | A | A6: draws the 128 x 512 C4 windows (seed 0, first 5000 streamed docs), writes `results/{calib_c4_index.json, channel_scores_tinyllama.npz, act_outliers_tinyllama.json, salience_tinyllama.json}`; refuses if the data hash differs from the committed index | A6 done; artifacts committed (`results/calib_c4_index.json`, `channel_scores_tinyllama.npz`, `salience_tinyllama.json`, `act_outliers_tinyllama.json`) |
 | `scripts/check_calibration_overlap.py` | A | Verbatim-overlap check: shared 32-token n-grams between the C4 calibration windows and WikiText val/test (measured: 0; the same text reformatted, e.g. WikiText's ` @-@ `, is not caught); plants a known overlap to prove the detector fires | Done (A6) |
+| `scripts/run_act_path.py` | A | A4 sweep: uniform `act_frac` in every layer (per-token top-k by |x| vs a seeded random control) under w16a4, w4a4 and w4a4 + 0.5% AWQ weight protection; determinism check, byte check against `memory.py`, resumable; diagnostics only | A4 code done, Colab run pending |
 | `scripts/make_figures.py` | C | Figures from `runs.jsonl`; refuses stub rows unless `--allow-stub` | Pareto done, dot plot is C4 |
 
 ## Data splits

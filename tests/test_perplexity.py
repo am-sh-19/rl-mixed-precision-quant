@@ -130,7 +130,7 @@ def test_quantized_test_row_needs_an_fp16_test_reference_before_the_model_loads(
     assert e.value.code == 2 and "['test']" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["run_baselines", "run_weight_path", "run_calibration"])
+@pytest.mark.parametrize("name", ["run_baselines", "run_weight_path", "run_calibration", "run_act_path"])
 def test_scripts_import_without_torch(name):
     """CI installs no torch: the scripts' module scope must not need it."""
     import subprocess

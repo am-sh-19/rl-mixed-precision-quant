@@ -59,13 +59,51 @@ def quantize_weight_per_group(
     return out
 
 
-def quantize_act_per_token(x: torch.Tensor, bits: int = 4) -> torch.Tensor:
-    """Symmetric per-token quantization over the last dim. Returns dequantized activations (x.dtype).
-
-    Levels are -2**(bits-1) .. 2**(bits-1)-1 with scale = absmax / (2**(bits-1)-1), so each
-    token takes at most 2**bits distinct values. All-zero tokens stay zero.
-    """
+def _quantize_symmetric(x: torch.Tensor, bits: int) -> torch.Tensor:
     qmax = 2 ** (bits - 1) - 1
     scale = (x.abs().amax(-1, keepdim=True).float() / qmax).clamp_min(1e-12)
     q = torch.round(x / scale)  # promotes to fp32: the only full-size temporary
     return q.clamp_(-qmax - 1, qmax).mul_(scale).to(x.dtype)
+
+
+def split_outliers(
+    x: torch.Tensor, k: int, select: str = "topk", generator: torch.Generator | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per token, the `k` channels kept in exact precision: (values in x.dtype, indices int32), [..., k].
+
+    This is the runtime representation that memory.py charges for: FP16 value + int32 index per kept
+    channel per token. select "topk" keeps the k largest |x| (the method); "random" keeps k random
+    channels per token (a control, seeded through `generator`)."""
+    k = min(k, x.shape[-1])
+    if select == "topk":
+        idx = x.abs().topk(k, dim=-1).indices
+    elif select == "random":
+        idx = torch.rand(x.shape, generator=generator, device=x.device).topk(k, dim=-1).indices
+    else:
+        raise ValueError(f"unknown outlier selection {select!r}")
+    return x.gather(-1, idx), idx.to(torch.int32)
+
+
+def quantize_act_per_token(
+    x: torch.Tensor,
+    bits: int = 4,
+    k: int = 0,
+    select: str = "topk",
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
+    """Symmetric per-token quantization over the last dim. Returns dequantized activations (x.dtype).
+
+    Levels are -2**(bits-1) .. 2**(bits-1)-1 with scale = absmax / (2**(bits-1)-1), so each
+    token takes at most 2**bits distinct values. All-zero tokens stay zero.
+
+    `k` > 0 (decision A-4, the activation-outlier path): per token, k channels stay in exact precision
+    (see split_outliers) and the rest are quantized with a scale computed WITHOUT them, so a large
+    outlier no longer stretches the step of the other channels. Multiplying the result by W is
+    Q4(x_inlier) @ W^T + x_outlier @ W^T, the outlier part using the same dequantized weights.
+    k = 0 is exactly the plain per-token quantizer.
+    """
+    if k <= 0:
+        return _quantize_symmetric(x, bits)
+    values, idx = split_outliers(x, k, select, generator)
+    index = idx.long()
+    return _quantize_symmetric(x.scatter(-1, index, 0), bits).scatter(-1, index, values)

@@ -10,6 +10,12 @@ input activations stay 4-bit like every other channel's, so the only memory is t
 (out_features x 2 B per channel) plus an int32 index, exactly what memory.py counts; the dense
 4-bit tensor is unchanged. With no protected channels and act_frac 0 this is exactly uniform W4A4,
 the sanity check in AGENTS.md.
+
+DECISION A-4 (activation path): per token, the act_frac * in_features channels with the largest |x| keep
+exact FP16 values and are left out of that token's quantization scale; they multiply the same dequantized
+4-bit weights. Runtime memory is the FP16 values plus int32 indices per token, which memory.py counts at
+REF_TOKENS tokens, per linear (q/k/v and gate/up share an input; the per-linear count over-charges them,
+a known conservative choice).
 """
 
 import torch
@@ -17,7 +23,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .bits import FULL_PRECISION_BITS
-from .fake_quant import quantize_act_per_token, quantize_weight_per_group
+from .fake_quant import quantize_act_per_token, quantize_weight_per_group, split_outliers
 
 
 class QuantLinear(nn.Module):
@@ -36,9 +42,9 @@ class QuantLinear(nn.Module):
         group_size: int = 128,
     ):
         super().__init__()
-        if act_frac:
-            raise NotImplementedError("A4: FP16 activation-outlier path")
         self.a_bits = a_bits
+        self.in_features = linear.in_features
+        self.set_activation_path(act_frac)
         idx = torch.empty(0, dtype=torch.long) if weight_idx is None else torch.as_tensor(weight_idx).long()
         idx = idx.to(linear.weight.device)
         if len(idx) and w_bits >= FULL_PRECISION_BITS:
@@ -58,6 +64,26 @@ class QuantLinear(nn.Module):
             bias = linear.bias.detach().clone() if linear.bias is not None else None
             self.register_buffer("bias", bias)
 
+    def set_activation_path(self, act_frac: float, select: str = "topk", seed: int = 0) -> None:
+        """Choose how many channels per token stay in exact precision (decision A-4).
+
+        k = round(act_frac * in_features), the rounding memory.py uses. Resets the random control's
+        generator, so repeated evaluations of the same setting see the same random picks."""
+        if act_frac and self.a_bits >= FULL_PRECISION_BITS:
+            raise ValueError("outlier channels need quantized activations (a_bits < 16)")
+        self.act_k = round(act_frac * self.in_features)
+        self.act_select, self.act_seed, self._generator = select, seed, None
+
+    def activation_exception_bytes(self, x: torch.Tensor) -> int:
+        """Bytes of the per-token FP16 values + int32 indices the activation path stores for input `x`.
+
+        Counted from the tensors split_outliers builds, so it checks memory.py's formula
+        (k * REF_TOKENS * (2 + 4) per linear) against the representation, for a probe of REF_TOKENS tokens."""
+        if self.act_k == 0:
+            return 0
+        values, idx = split_outliers(x, self.act_k, "topk")
+        return sum(t.numel() * t.element_size() for t in (values, idx))
+
     def exception_bytes(self) -> int:
         """Bytes of the FP16 exception storage actually allocated (sidecar + indices).
 
@@ -67,5 +93,7 @@ class QuantLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.a_bits < FULL_PRECISION_BITS:
-            x = quantize_act_per_token(x, self.a_bits)
+            if self.act_k and self.act_select == "random" and self._generator is None:
+                self._generator = torch.Generator(device=x.device).manual_seed(self.act_seed)
+            x = quantize_act_per_token(x, self.a_bits, self.act_k, self.act_select, self._generator)
         return F.linear(x, self.weight, self.bias)

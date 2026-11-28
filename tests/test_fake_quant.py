@@ -153,10 +153,10 @@ def test_apply_uniform_quant_refuses_a_second_application():
         apply_uniform_quant(m)
 
 
-def test_quantlinear_activation_exception_path_not_implemented_yet():
+def test_quantlinear_rejects_activation_outliers_without_quantized_activations():
     lin = nn.Linear(G, 8, bias=False)
-    with pytest.raises(NotImplementedError, match="A4"):
-        QuantLinear(lin, act_frac=0.01)
+    with pytest.raises(ValueError, match="a_bits < 16"):
+        QuantLinear(lin, act_frac=0.01, a_bits=16)
     QuantLinear(lin, weight_idx=torch.tensor([], dtype=torch.long), act_frac=0.0)  # empty = uniform
 
 

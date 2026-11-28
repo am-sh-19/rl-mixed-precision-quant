@@ -62,7 +62,11 @@ python scripts/run_calibration.py --seed 1 --out-root calib_seed1
 python scripts/run_weight_path.py --scores awq --channel-scores calib_seed1/results/channel_scores_tinyllama.npz
 ```
 
-`run_weight_path.py` appends to `results/final_weight_path.jsonl` and skips configs already there. Scores: `awq` (`mean|x| * ||W[:, c]||`, no scaling, Wanda-like), `act_only` (`mean|x|`, the AWQ criterion), `wnorm` (data-free), `random_layer` (seeded, independent per layer) and `random` (legacy shared-pattern control, needed only to regenerate the first committed rows). Every row is a diagnostic. Status and caveats of the A3 results are in [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md).
+```bash
+python scripts/run_act_path.py               # A4: activation-outlier sweep, about 35 min on a T4; resumes where it stopped
+```
+
+`run_act_path.py` appends to `results/final_act_path.jsonl` (per-token top-k outliers by |x| vs a seeded random control, under W16A4, W4A4 and W4A4 plus 0.5% weight protection; it refuses to start if two evaluations of one config differ). `run_weight_path.py` appends to `results/final_weight_path.jsonl` and skips configs already there. Scores: `awq` (`mean|x| * ||W[:, c]||`, no scaling, Wanda-like), `act_only` (`mean|x|`, the AWQ criterion), `wnorm` (data-free), `random_layer` (seeded, independent per layer) and `random` (legacy shared-pattern control, needed only to regenerate the first committed rows). Every row is a diagnostic. Status and caveats of the A3 results are in [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md).
 
 ## Layout
 
