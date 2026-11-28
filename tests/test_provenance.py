@@ -77,11 +77,16 @@ def test_the_exemptions_are_exact():
 
 
 def test_committed_quantized_rows_are_one_environment():
-    rows = []
+    """Every committed result file is one environment, except the one whose purpose is to compare two."""
+    rows, mixed = [], []
     for path in sorted((ROOT / "results").glob("final_*.jsonl")):
-        rows += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        loaded = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        (mixed if path.name == "final_env_sensitivity.jsonl" else rows).extend(loaded)
     assert len(rows) > 300
     assert_one_environment(rows)
+    if mixed:  # batch size 1 next to batch size 8: the guard must refuse it alongside anything else
+        with pytest.raises(ValueError, match="evaluation environments"):
+            assert_one_environment(rows + mixed)
 
 
 def test_model_revision_is_the_snapshot_folder_and_none_when_unknown(tmp_path, monkeypatch):
