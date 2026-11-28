@@ -60,7 +60,8 @@ def main():
     if dup and not a.force:  # the file is append-only: a rerun would add a second row to pick from
         p.error(f"{out} already has {a.method} rows for {dup}. Use --force to append another (test: once).")
     quantized = a.method != "fp16"
-    refs = {s: fp16_reference(s) for s in a.splits} if quantized else {}
+    # every scored split, test included: checked here, before the model loads and any split is scored
+    refs = {s: fp16_reference(s) for s in wanted} if quantized else {}
     missing = [s for s, ref in refs.items() if ref is None]
     if missing:
         p.error(f"no fp16 rows in {out_path('fp16')} for {missing}; run --method fp16 first.")

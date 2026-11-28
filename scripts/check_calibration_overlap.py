@@ -1,8 +1,11 @@
-"""Decontamination check: do the C4 calibration windows share any n-gram with the WikiText eval splits?
+"""Verbatim-overlap check: do the C4 calibration windows share any 32-token run with the WikiText eval splits?
 
 python scripts/check_calibration_overlap.py     # needs network (C4 is streamed) and the TinyLlama tokenizer
 Exits non-zero if any 32-token n-gram is shared with the WikiText validation or test token stream.
 A planted overlap (a WikiText slice) must be detected, so a zero result means something.
+It finds verbatim token overlap only: WikiText's raw formatting (` @-@ `, spaces before punctuation)
+tokenizes differently from the same Wikipedia text in C4, so a reformatted copy is not caught. Report
+"no verbatim overlap", not "decontaminated".
 """
 
 import json

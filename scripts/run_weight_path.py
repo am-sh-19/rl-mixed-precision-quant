@@ -1,14 +1,18 @@
 """A3 sweep: the FP16 salient weight-channel path at a uniform fraction in every layer.
 
-Colab:  python scripts/run_weight_path.py   # fractions x {awq, wnorm, random x seeds} x {W4A16, W4A4}
+Colab:  python scripts/run_weight_path.py   # fractions x {awq, wnorm, random_layer x seeds} x {W4A16, W4A4}
 Decision A-3 and the memory accounting are in docs/WORKSTREAMS.md. Each (score, fraction, seed) model is
 built once from a copy of the loaded FP16 model that shares its block linears (a prototype of A5's
 per-config apply), then scored at every activation setting on val_subset and val, on the same tokens as
-the fp16 rows (token hash checked). Rows are DIAGNOSTICS (never final). Scores: awq (A6: mean|x| *
-||W[:, c]|| from results/channel_scores_tinyllama.npz, made by scripts/run_calibration.py), wnorm
-(data-free weight column norm) and random (seeded control, one row per seed). The built model's
-sidecar bytes are checked against memory.exception_bytes (within 1%). Resumable: configs already in
---out are skipped unless --force.
+the fp16 rows (token hash checked). Rows are DIAGNOSTICS (never final). Scores (default: awq, wnorm,
+random_layer): awq (A6: mean|x| * ||W[:, c]|| from results/channel_scores_tinyllama.npz, made by
+scripts/run_calibration.py), act_only (A6: mean|x| alone), wnorm (data-free weight column norm),
+random_layer (seeded control, independent per linear, one row per seed) and random (legacy shared-pattern
+control, only to reproduce the committed rows). The built model's sidecar bytes are checked against
+memory.exception_bytes (within 1%). Resumable: configs already in --out are skipped unless --force.
+awq and act_only configs are also keyed by the calibration draw (the ids hash in the calib_c4_index.json
+next to the scores file), so scores from another draw (--channel-scores) are new configs; their
+RunRecord.seed is the calibration seed.
 """
 
 import argparse
@@ -18,7 +22,7 @@ import json
 import time
 from pathlib import Path
 
-from rlmpq.calib.salience import SCORES_PATH
+from rlmpq.calib.salience import INDEX_PATH, SCORES_PATH
 from rlmpq.config import TINYLLAMA, WEIGHT_FRAC_GRID, QuantConfig
 from rlmpq.eval.perplexity import SEQ_LEN, load_token_ids, wikitext2_eval
 from rlmpq.eval.provenance import assert_same_tokens, environment, eval_meta, fp16_reference
@@ -28,15 +32,23 @@ from rlmpq.results import RunRecord, load_results, log_result
 
 NON_TEST_SPLITS = [s for s in SPLITS if s != "test"]
 DEFAULT_OUT = "results/final_weight_path.jsonl"
+TABLE_SCORES = ("awq", "act_only")  # read from the A6 calibration scores; the others use no calibration data
+# Calibration draw of the rows logged before the hash was recorded: every weight_path_awq row in commit
+# f85d55b, committed together with this draw's results/calib_c4_index.json (seed 0).
+LEGACY_CALIB = "b39c7c7355801b952507c874b687e686929d08be80c1aef65f9834e89c974f26"
 
 
-def key(method: str, a_bits: int, frac: float, seed: int | None, split: str) -> tuple:
-    return (method, a_bits, frac, seed, split)
+def key(method: str, a_bits: int, frac: float, seed: int | None, split: str, calib: str | None) -> tuple:
+    return (method, a_bits, frac, seed, split, calib)
 
 
 def row_key(r: dict) -> tuple:
+    """Resume key of a logged row; `calib` (the calibration ids hash) separates calibration draws."""
     meta = r["config"]["meta"]
-    return key(r["method"], r["config"]["a_bits"], meta["weight_frac"], meta.get("seed"), r["split"])
+    calib = meta.get("calibration_ids_sha256")
+    if calib is None and meta["score"] in TABLE_SCORES:
+        calib = LEGACY_CALIB
+    return key(r["method"], r["config"]["a_bits"], meta["weight_frac"], meta.get("seed"), r["split"], calib)
 
 
 def main():
@@ -57,6 +69,14 @@ def main():
     refs = {s: fp16_reference(s) for s in a.splits}
     if any(ref is None for ref in refs.values()):
         p.error("no fp16 rows in results/final_fp16.jsonl; run scripts/run_baselines.py --method fp16 first.")
+    # which calibration draw made the scores: run_calibration.py writes its index next to the scores file
+    calib_hash = calib_seed = None
+    if set(a.scores) & set(TABLE_SCORES):
+        index = Path(a.channel_scores).with_name(Path(INDEX_PATH).name)
+        if not index.exists():
+            p.error(f"{index} not found: rows could not record which calibration draw made the scores")
+        recipe = json.loads(index.read_text())
+        calib_hash, calib_seed = recipe["ids_sha256"], recipe["seed"]
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -74,11 +94,6 @@ def main():
         tables["awq"] = load_channel_scores(a.channel_scores, "score")
     if "act_only" in a.scores:
         tables["act_only"] = load_channel_scores(a.channel_scores, "actmean")
-
-    calib_hash = None  # which calibration draw produced the scores: sits next to the scores file
-    index = Path(a.channel_scores).with_name("calib_c4_index.json")
-    if tables and index.exists():
-        calib_hash = json.loads(index.read_text())["ids_sha256"]
 
     def scorer(score: str, seed: int | None):
         if score in tables:
@@ -106,7 +121,10 @@ def main():
             configs += [(sc, f, s) for s in a.seeds] if sc.startswith("random") else [(sc, f, None)]
     for score, frac, seed in configs:
         method = f"weight_path_{score}"
-        todo = {ab: [s for s in a.splits if key(method, ab, frac, seed, s) not in done] for ab in a.act_bits}
+        calib = calib_hash if score in TABLE_SCORES else None
+        todo = {}
+        for ab in a.act_bits:
+            todo[ab] = [s for s in a.splits if key(method, ab, frac, seed, s, calib) not in done]
         if not any(todo.values()):
             continue
         model = copy_sharing_block_linears(base)
@@ -136,7 +154,7 @@ def main():
                     "weight_frac": frac,
                     "seed": seed,
                     "measured_exception_bytes": measured,
-                    "calibration_ids_sha256": calib_hash if score in tables else None,
+                    "calibration_ids_sha256": calib,
                     **eval_meta(res, a.batch_size, env),
                 }
                 notes = f"{dt:.1f}s eval, {env['gpu']}; A3 diagnostic; deterministic, 1 run"
@@ -145,7 +163,8 @@ def main():
                         method=method,
                         evaluator="torch",
                         budget_frac=0.0,
-                        seed=seed or 0,  # the control's seed; deterministic scores are seed 0
+                        # awq/act_only: the calibration draw's seed; random: the control's; else 0
+                        seed=calib_seed if calib else (seed or 0),
                         split=split,
                         ppl=res.ppl,
                         exception_bytes=expected,

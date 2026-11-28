@@ -53,8 +53,13 @@ On a Colab T4 (the C4 documents are streamed, so this needs network access; the 
 ```bash
 pip install -e ".[model,dev]"
 python scripts/run_calibration.py            # about 3 min; refuses if the data hash differs from results/calib_c4_index.json
-python scripts/check_calibration_overlap.py  # expect 0 shared 32-grams with WikiText val and test
+python scripts/check_calibration_overlap.py  # expect 0 shared 32-token runs (verbatim overlap) with WikiText val and test
 python scripts/run_weight_path.py            # about 10 min per score per activation setting; resumes where it stopped
+
+# Another calibration draw (written under calib_seed1/, which is gitignored), then AWQ scores from it.
+# The sweep keys awq/act_only configs by calibration draw, so these are new rows, not skipped ones.
+python scripts/run_calibration.py --seed 1 --out-root calib_seed1
+python scripts/run_weight_path.py --scores awq --channel-scores calib_seed1/results/channel_scores_tinyllama.npz
 ```
 
 `run_weight_path.py` appends to `results/final_weight_path.jsonl` and skips configs already there. Scores: `awq` (`mean|x| * ||W[:, c]||`, no scaling, Wanda-like), `act_only` (`mean|x|`, the AWQ criterion), `wnorm` (data-free), `random_layer` (seeded, independent per layer) and `random` (legacy shared-pattern control, needed only to regenerate the first committed rows). Every row is a diagnostic. Status and caveats of the A3 results are in [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md).

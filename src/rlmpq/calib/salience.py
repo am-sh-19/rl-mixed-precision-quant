@@ -7,8 +7,9 @@ Produces:
 3. Per-layer summaries -> evaluator.SalienceStats, saved to results/salience_tinyllama.json, which
    B uses for the RL state and the static baseline (decision B-3 fixes the exact definition).
 
-Calibration data does not overlap the WikiText eval splits (measured: zero shared 32-token n-grams,
-scripts/check_calibration_overlap.py). Its recipe, not its text, is committed:
+Calibration data shares no verbatim 32-token run with the WikiText eval splits
+(scripts/check_calibration_overlap.py; the same text reformatted would not be caught). Its recipe, not its
+text, is committed:
 the chosen C4 document indices and offsets plus a hash of the token ids (results/calib_c4_index.json).
 Calibration windows carry no BOS (documents tokenized without special tokens), like WikiText
 eval windows 2..N.

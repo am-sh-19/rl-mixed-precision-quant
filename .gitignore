@@ -9,6 +9,8 @@ checkpoints/
 wandb/
 results/*.jsonl
 !results/final_*.jsonl
+# extra calibration draws (run_calibration.py --out-root calib_seedN); result rows record their ids hash
+calib_seed*/
 poster/*.aux
 poster/*.log
 poster/*.nav

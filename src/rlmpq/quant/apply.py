@@ -15,11 +15,12 @@ BLOCK_LINEARS = frozenset(lin.name for lin in TINYLLAMA.linears)
 
 
 def copy_sharing_block_linears(model: nn.Module) -> nn.Module:
-    """deepcopy of `model` that shares the block linears (about 95% of the parameters) with the original.
+    """deepcopy of `model` that shares the block linears (88% of TinyLlama's parameters) with the original.
 
     QuantLinear only reads a linear's weight and bias, and apply_uniform_quant replaces the module in the
     copy's parents, so the shared linears are never mutated and the original stays a clean FP16 model.
-    Embeddings, norms and lm_head are really copied. Saves a 2.2 GB copy per config for TinyLlama.
+    Embeddings, norms and lm_head (untied in TinyLlama) are really copied, about 0.26 GB in FP16; the
+    1.9 GB of block weights are not.
     """
     memo = {}
     for _, parent in model.named_modules():

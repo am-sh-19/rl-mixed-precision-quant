@@ -111,6 +111,25 @@ def test_has_row_guard(tmp_path):
     assert "test" not in mod.NON_TEST_SPLITS
 
 
+def test_quantized_test_row_needs_an_fp16_test_reference_before_the_model_loads(
+    tmp_path, monkeypatch, capsys
+):
+    """Once a quantized method may score test, a missing fp16 test reference must stop the run before
+    the model loads. Checked later, test would be scored and printed, then the run would crash with
+    no row logged, and a rerun would score test a second time."""
+    import sys
+
+    mod = _load_script()
+    monkeypatch.setattr(mod, "TEST_DEFERRED", set())  # as after the quantizer is frozen
+    monkeypatch.setattr(mod, "fp16_reference", lambda split: None if split == "test" else {"run_id": "x"})
+    monkeypatch.setitem(sys.modules, "transformers", None)  # reaching the model load fails differently
+    argv = ["run_baselines.py", "--method", "uniform_w4a4", "--include-test"]
+    monkeypatch.setattr(sys, "argv", argv + ["--out", str(tmp_path / "rows.jsonl")])
+    with pytest.raises(SystemExit) as e:
+        mod.main()
+    assert e.value.code == 2 and "['test']" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("name", ["run_baselines", "run_weight_path", "run_calibration"])
 def test_scripts_import_without_torch(name):
     """CI installs no torch: the scripts' module scope must not need it."""

@@ -17,3 +17,16 @@ jobs:
         run: |
           .venv/bin/python scripts/run_search.py --method static --budget 0.05 --out /tmp/runs.jsonl
           .venv/bin/python scripts/run_search.py --method random --budget 0.05 --n 8 --out /tmp/runs.jsonl
+  torch-tests:
+    # The quantizer, weight-path, calibration and memory-accounting tests skip without torch. Run them on
+    # CPU with Python, torch and transformers pinned to the Colab versions recorded in results/ rows.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.13
+      - run: uv pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
+      - run: uv pip install -e ".[dev]" "transformers==5.22.1"
+      - name: Fail if torch or transformers do not import (the tests would skip, not fail)
+        run: .venv/bin/python -c "import torch, transformers"
+      - run: .venv/bin/pytest -x --tb=short
