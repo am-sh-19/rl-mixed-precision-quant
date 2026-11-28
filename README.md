@@ -63,10 +63,11 @@ python scripts/run_weight_path.py --scores awq --channel-scores calib_seed1/resu
 ```
 
 ```bash
-python scripts/run_act_path.py               # A4: activation-outlier sweep, about 35 min on a T4; resumes where it stopped
+python scripts/run_act_path.py               # A4: activation-outlier sweep (top-k vs per-layer random, 3 seeds), about 75 min on a T4 from an empty file (51 configs at ~90 s); resumes
+python scripts/act_path_table.py              # A4 table with run_ids, bytes and budget fit
 ```
 
-`run_act_path.py` appends to `results/final_act_path.jsonl` (per-token top-k outliers by |x| vs a seeded random control, under W16A4, W4A4 and W4A4 plus 0.5% weight protection; it refuses to start if two evaluations of one config differ). `run_weight_path.py` appends to `results/final_weight_path.jsonl` and skips configs already there. Scores: `awq` (`mean|x| * ||W[:, c]||`, no scaling, Wanda-like), `act_only` (`mean|x|`, the AWQ criterion), `wnorm` (data-free), `random_layer` (seeded, independent per layer) and `random` (legacy shared-pattern control, needed only to regenerate the first committed rows). Every row is a diagnostic. Status and caveats of the A3 results are in [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md).
+`run_act_path.py` appends to `results/final_act_path.jsonl` (per-token top-k outliers by |x| vs a per-linear-seeded random control and three mechanism controls, under W16A4, W4A4 and W4A4 plus 0.5% weight protection; it refuses to start if two evaluations of one config differ). `run_weight_path.py` appends to `results/final_weight_path.jsonl` and skips configs already there. Scores: `awq` (`mean|x| * ||W[:, c]||`, no scaling, Wanda-like), `act_only` (`mean|x|`, the AWQ criterion), `wnorm` (data-free), `random_layer` (seeded, independent per layer) and `random` (legacy shared-pattern control, needed only to regenerate the first committed rows). Every row is a diagnostic. Status and caveats of the A3 results are in [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md).
 
 ## Layout
 

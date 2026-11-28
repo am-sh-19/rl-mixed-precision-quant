@@ -7,7 +7,7 @@ from torch.nn import functional as F  # noqa: E402
 from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, LayerAlloc  # noqa: E402
 from rlmpq.memory import REF_TOKENS, layer_exception_bytes  # noqa: E402
 from rlmpq.quant.apply import apply_uniform_quant  # noqa: E402
-from rlmpq.quant.fake_quant import quantize_act_per_token, split_outliers  # noqa: E402
+from rlmpq.quant.fake_quant import outlier_index, quantize_act_per_token, split_outliers  # noqa: E402
 from rlmpq.quant.qlinear import QuantLinear  # noqa: E402
 
 
@@ -131,11 +131,10 @@ def test_activation_bytes_match_memory_accounting_for_every_linear_shape():
     layers = [
         QuantLinear(nn.Linear(s.in_features, s.out_features, bias=False).half()) for s in TINYLLAMA.linears
     ]
-    probes = [torch.randn(1, REF_TOKENS, m.in_features).half() for m in layers]
     for frac in ACT_FRAC_GRID:
         for m in layers:
             m.set_activation_path(frac)
-        total = sum(m.activation_exception_bytes(p) for m, p in zip(layers, probes, strict=True))
+        total = sum(m.activation_exception_bytes(REF_TOKENS) for m in layers)
         expected = layer_exception_bytes(TINYLLAMA, LayerAlloc(weight_frac=0.0, act_frac=frac))
         assert total == pytest.approx(expected, rel=0.01), (frac, total, expected)
 
@@ -177,3 +176,83 @@ def test_invalid_outlier_selection_fails_at_configuration_time():
     ql = QuantLinear(nn.Linear(256, 8, bias=False))
     with pytest.raises(ValueError, match="unknown outlier selection"):
         ql.set_activation_path(0.01, "median")
+
+
+def test_scale_only_control_clips_the_outliers_it_leaves_out_of_the_scale():
+    x = _heavy_tokens(tokens=16, width=256, n_big=3)
+    k = 3
+    out = quantize_act_per_token(x, 4, k, mode="scale_only")
+    idx = outlier_index(x, k)
+    kept = torch.zeros_like(x, dtype=torch.bool).scatter(-1, idx, True)
+    scale = x.masked_fill(kept, 0.0).abs().amax(-1, keepdim=True) / 7
+    assert torch.equal(out[~kept], quantize_act_per_token(x.masked_fill(kept, 0.0), 4)[~kept])  # same inliers
+    assert (out.abs() <= 8 * scale + 1e-5).all()  # clipped to the 4-bit range (-8..7), not exact
+    assert not torch.equal(out[kept], x[kept])
+    assert torch.equal(quantize_act_per_token(x, 4, 0, mode="scale_only"), _reference_plain(x))
+
+
+def test_exact_only_control_keeps_the_outliers_but_not_the_scale_benefit():
+    x = _heavy_tokens(tokens=16, width=256, n_big=3)
+    k = 3
+    out = quantize_act_per_token(x, 4, k, mode="exact_only")
+    idx = outlier_index(x, k)
+    kept = torch.zeros_like(x, dtype=torch.bool).scatter(-1, idx, True)
+    assert torch.equal(out[kept], x[kept])
+    assert torch.equal(out[~kept], _reference_plain(x)[~kept])  # scale set by the outliers, as in plain W4A4
+    method = quantize_act_per_token(x, 4, k)
+    err = lambda y: float((y - x).pow(2).mean())  # noqa: E731
+    assert err(method) < err(out) < err(_reference_plain(x))  # each effect alone helps less than both
+    with pytest.raises(ValueError, match="unknown mode"):
+        quantize_act_per_token(x, 4, k, mode="both")
+
+
+def test_static_channels_are_the_same_for_every_token_and_exact():
+    x = _heavy_tokens(tokens=12, width=64)
+    ch = torch.tensor([3, 17, 40])
+    idx = outlier_index(x, 3, "static", channels=ch)
+    assert idx.shape == (12, 3) and (idx == ch).all()
+    out = quantize_act_per_token(x, 4, 3, "static", channels=ch)
+    assert torch.equal(out[:, ch], x[:, ch])
+    with pytest.raises(ValueError, match="exactly 3 channels"):
+        outlier_index(x, 3, "static", channels=ch[:2])
+    ql = QuantLinear(nn.Linear(128, 8, bias=False).half())
+    with pytest.raises(ValueError, match="exactly"):
+        ql.set_activation_path(3 / 128, "static")  # no channels given
+    ql.set_activation_path(3 / 128, "static", channels=ch)
+    # values for every token, the indices once per linear: no per-token index bytes
+    assert ql.activation_exception_bytes(REF_TOKENS) == 3 * REF_TOKENS * 2 + 3 * 4
+
+
+def test_random_streams_differ_per_linear_when_the_seed_is_mixed_with_the_index():
+    """The sweep seeds linear i with seed * SEED_STRIDE + i: same-width linears must not draw one pattern."""
+    x = _heavy_tokens(tokens=32, width=256)
+    picks = []
+    for i in range(3):
+        ql = QuantLinear(nn.Linear(256, 8, bias=False))
+        ql.set_activation_path(0.05, "random", seed=100003 * 0 + i)
+        gen = torch.Generator().manual_seed(ql.act_seed)
+        picks.append(split_outliers(x, ql.act_k, "random", gen)[1])
+    assert not torch.equal(picks[0], picks[1]) and not torch.equal(picks[1], picks[2])
+
+
+def _script():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "run_act_path.py"
+    spec = importlib.util.spec_from_file_location("run_act_path", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_resume_key_separates_calibration_draws():
+    mod = _script()
+
+    def row(calib):
+        meta = {"setting": "w4a4_awq", "act_frac": 0.01, "seed": None, "calibration_ids_sha256": calib}
+        return {"method": "act_path_topk", "split": "val", "config": {"meta": meta}}
+
+    assert mod.row_key(row("aaa")) != mod.row_key(row("bbb"))
+    assert mod.row_key(row("aaa")) == ("act_path_topk", "w4a4_awq", 0.01, None, "val", "aaa")
+    assert set(mod.SELECTS) >= mod.CONTROLS | {"topk", "random_layer", "random"}

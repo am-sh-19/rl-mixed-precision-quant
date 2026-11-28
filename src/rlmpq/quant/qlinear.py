@@ -23,7 +23,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from .bits import FULL_PRECISION_BITS
-from .fake_quant import quantize_act_per_token, quantize_weight_per_group, split_outliers
+from .fake_quant import MODES, quantize_act_per_token, quantize_weight_per_group, split_outliers
 
 
 class QuantLinear(nn.Module):
@@ -64,26 +64,41 @@ class QuantLinear(nn.Module):
             bias = linear.bias.detach().clone() if linear.bias is not None else None
             self.register_buffer("bias", bias)
 
-    def set_activation_path(self, act_frac: float, select: str = "topk", seed: int = 0) -> None:
+    def set_activation_path(
+        self,
+        act_frac: float,
+        select: str = "topk",
+        seed: int = 0,
+        mode: str = "exact",
+        channels: torch.Tensor | None = None,
+    ) -> None:
         """Choose how many channels per token stay in exact precision (decision A-4).
 
         k = round(act_frac * in_features), the rounding memory.py uses. Resets the random control's
-        generator, so repeated evaluations of the same setting see the same random picks."""
-        if select not in ("topk", "random"):
-            raise ValueError(f"unknown outlier selection {select!r}; expected 'topk' or 'random'")
+        generator, so repeated evaluations of the same setting see the same random picks. `select` and
+        `mode` pick the method or one of its controls (fake_quant.outlier_index, fake_quant.MODES);
+        select "static" needs `channels`, k indices fixed for every token."""
+        if select not in ("topk", "random", "static") or mode not in MODES:
+            raise ValueError(f"unknown outlier selection {select!r} or mode {mode!r}")
         if act_frac and self.a_bits >= FULL_PRECISION_BITS:
             raise ValueError("outlier channels need quantized activations (a_bits < 16)")
         self.act_k = round(act_frac * self.in_features)
-        self.act_select, self.act_seed, self._generator = select, seed, None
+        if select == "static" and (channels is None or len(channels) != self.act_k):
+            raise ValueError(f"static selection needs exactly {self.act_k} channels")
+        self.act_select, self.act_mode, self.act_seed, self._generator = select, mode, seed, None
+        self.act_channels = None if channels is None else torch.as_tensor(channels).long()
 
-    def activation_exception_bytes(self, x: torch.Tensor) -> int:
-        """Bytes of the per-token FP16 values + int32 indices the activation path stores for input `x`.
+    def activation_exception_bytes(self, tokens: int) -> int:
+        """Bytes the activation path stores for `tokens` tokens: FP16 values + int32 indices per token.
 
-        Counted from the tensors split_outliers builds, so it checks memory.py's formula
-        (k * REF_TOKENS * (2 + 4) per linear) against the representation, for a probe of REF_TOKENS tokens."""
+        Counted from the tensors it builds on a random probe, so it checks memory.py's formula
+        (k * tokens * (2 + 4) per linear). A static channel set stores the indices once, not per token."""
         if self.act_k == 0:
             return 0
-        values, idx = split_outliers(x, self.act_k, "topk")
+        probe = torch.randn(1, tokens, self.in_features, device=self.weight.device, dtype=self.weight.dtype)
+        values, idx = split_outliers(probe, self.act_k, "topk")
+        if self.act_select == "static":
+            return values.numel() * values.element_size() + self.act_k * 4
         return sum(t.numel() * t.element_size() for t in (values, idx))
 
     def exception_bytes(self) -> int:
@@ -98,5 +113,7 @@ class QuantLinear(nn.Module):
             if self.act_k and self.act_select == "random":
                 if self._generator is None or self._generator.device != x.device:
                     self._generator = torch.Generator(device=x.device).manual_seed(self.act_seed)
-            x = quantize_act_per_token(x, self.a_bits, self.act_k, self.act_select, self._generator)
+            x = quantize_act_per_token(
+                x, self.a_bits, self.act_k, self.act_select, self._generator, self.act_channels, self.act_mode
+            )
         return F.linear(x, self.weight, self.bias)
