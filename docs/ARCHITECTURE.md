@@ -61,7 +61,7 @@ flowchart LR
 | `scripts/run_search.py` | B | CLI: one method, one budget, logs every config | Done except `rl_joint` |
 | `scripts/run_baselines.py` | A | Baseline rows for `fp16`, `uniform_w4a4`, `uniform_w4a16`, `uniform_w16a4`; stopgap that bypasses `Evaluator`, fold into `TorchEvaluator` at A5 | A1 and A2 done |
 | `scripts/check_ppl_reference.py` | A | Cross-checks the ppl harness against an independent HF implementation at 512 and 2048 (val only); rows in `results/final_fp16_sanity.jsonl` | Done (A1) |
-| `scripts/run_weight_path.py` | A | A3 sweep: uniform `weight_frac` in every layer, protected channels by data-free score vs a seeded random control, at W4A16 and W4A4; asserts sidecar bytes against `memory.py`; resumable; diagnostics only (shared helpers in `eval/provenance.py`) | A3 code done, Colab run pending |
+| `scripts/run_weight_path.py` | A | A3 sweep: uniform `weight_frac` in every layer, protected channels by AWQ-style (A6) vs weight-norm score vs a seeded random control, at W4A16 and W4A4; each config built once, sharing the block linears; asserts sidecar bytes against `memory.py`; resumable; diagnostics only | A3 rows committed |
 | `scripts/run_calibration.py` | A | A6: draws the 128 x 512 C4 windows (seed 0, first 5000 streamed docs), writes `results/{calib_c4_index.json, channel_scores_tinyllama.npz, act_outliers_tinyllama.json, salience_tinyllama.json}`; refuses if the data hash differs from the committed index | A6 code done, Colab run pending |
 | `scripts/make_figures.py` | C | Figures from `runs.jsonl`; refuses stub rows unless `--allow-stub` | Pareto done, dot plot is C4 |
 

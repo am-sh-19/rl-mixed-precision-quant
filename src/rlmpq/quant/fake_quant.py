@@ -31,7 +31,9 @@ def quantize_weight_per_group(
         raise ValueError(f"in_features {in_features} is not a multiple of group_size {group_size}")
     qmax = 2**bits - 1
     wg = w.reshape(out_features, in_features // group_size, group_size)
-    if protect is None or len(protect) == 0:
+    if protect is not None and len(protect) == 0:
+        protect = None
+    if protect is None:
         wmin, wmax = wg.amin(-1, keepdim=True).float(), wg.amax(-1, keepdim=True).float()
     else:
         protect = protect.long()
@@ -52,7 +54,7 @@ def quantize_weight_per_group(
     q = wg / scale  # promotes to fp32: the only full-size temporary, then updated in place
     q.add_(zero).round_().clamp_(0, qmax).sub_(zero).mul_(scale)
     out = q.reshape(out_features, in_features).to(w.dtype)
-    if protect is not None and len(protect):
+    if protect is not None:
         out[:, protect] = w[:, protect]
     return out
 

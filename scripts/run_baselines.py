@@ -16,7 +16,7 @@ import time
 
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, load_token_ids, wikitext2_eval
-from rlmpq.eval.provenance import environment, fp16_reference, out_path
+from rlmpq.eval.provenance import assert_same_tokens, environment, eval_meta, fp16_reference, out_path
 from rlmpq.evaluator import SPLITS
 from rlmpq.quant.bits import FULL_PRECISION_BITS as FP
 from rlmpq.results import RunRecord, load_results, log_result
@@ -101,22 +101,13 @@ def main():
         )
         if quantized:
             ref = refs[split]
-            ref_meta = ref["config"]["meta"]
-            if (ref_meta.get("token_sha256"), ref_meta.get("n_windows")) != (res.token_sha256, res.n_windows):
-                raise SystemExit(f"{split}: scored different tokens than the fp16 row {ref['run_id']}")
+            assert_same_tokens(ref, res, split)
             print(f"  matched tokens with fp16 row {ref['run_id']} (ppl {ref['ppl']:.4f})")
         cfg.meta = {
             "method": a.method,
-            "dtype": "float16",
-            "seq_len": SEQ_LEN,
-            "batch_size": a.batch_size,
-            "bos_policy": "stream start only",
             "join": "\\n\\n",
-            "n_windows": res.n_windows,
-            "n_tokens": res.n_tokens,
-            "token_sha256": res.token_sha256,
             "val_subset_windows": VAL_SUBSET_WINDOWS if split == "val_subset" else None,
-            **env,
+            **eval_meta(res, a.batch_size, env),
         }
         notes = f"{dt:.1f}s eval (excl. tokenization), {env['gpu']}; deterministic, 1 run, no calibration"
         log_result(

@@ -1,5 +1,6 @@
 """Apply a QuantConfig to a fresh FP16 model (owner: A, tasks A2 and A5)."""
 
+import copy
 from collections.abc import Callable
 
 import torch
@@ -11,6 +12,21 @@ from .qlinear import QuantLinear
 
 # The linears inside one decoder block that are quantized (embeddings and lm_head stay FP16).
 BLOCK_LINEARS = frozenset(lin.name for lin in TINYLLAMA.linears)
+
+
+def copy_sharing_block_linears(model: nn.Module) -> nn.Module:
+    """deepcopy of `model` that shares the block linears (about 95% of the parameters) with the original.
+
+    QuantLinear only reads a linear's weight and bias, and apply_uniform_quant replaces the module in the
+    copy's parents, so the shared linears are never mutated and the original stays a clean FP16 model.
+    Embeddings, norms and lm_head are really copied. Saves a 2.2 GB copy per config for TinyLlama.
+    """
+    memo = {}
+    for _, parent in model.named_modules():
+        for name, child in parent.named_children():
+            if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
+                memo[id(child)] = child
+    return copy.deepcopy(model, memo)
 
 
 def apply_uniform_quant(
@@ -41,7 +57,10 @@ def apply_uniform_quant(
             if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
                 key = f"{parent_name}.{name}" if parent_name else name
                 idx = select_channels(scores_fn(child.weight, key), weight_frac) if weight_frac else None
-                setattr(parent, name, QuantLinear(child, idx, 0.0, w_bits, a_bits, group_size))
+                quant = QuantLinear(
+                    child, weight_idx=idx, w_bits=w_bits, a_bits=a_bits, group_size=group_size
+                )
+                setattr(parent, name, quant)
                 n += 1
     return n
 

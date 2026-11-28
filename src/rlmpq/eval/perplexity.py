@@ -63,6 +63,11 @@ def load_token_ids(tokenizer, split: str) -> list[int]:
     return _ID_CACHE[key]
 
 
+def ids_sha256(ids) -> str:
+    """Hash of token ids (list of lists or array) as int32: proves two evaluations scored the same tokens."""
+    return hashlib.sha256(np.ascontiguousarray(ids, dtype=np.int32).tobytes()).hexdigest()
+
+
 @dataclass(frozen=True)
 class PplResult:
     """ppl plus the fields needed to audit that two evaluations scored identical tokens."""
@@ -86,7 +91,7 @@ def wikitext2_eval(
     import torch.nn.functional as F
 
     windows = select_windows(make_windows(load_token_ids(tokenizer, split), seq_len), split)
-    token_sha256 = hashlib.sha256(np.asarray(windows, dtype=np.int32).tobytes()).hexdigest()
+    token_sha256 = ids_sha256(windows)
     device = next(model.parameters()).device
     nll_sum, n_tokens = 0.0, 0
     model.eval()

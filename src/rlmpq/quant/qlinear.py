@@ -39,7 +39,7 @@ class QuantLinear(nn.Module):
         if act_frac:
             raise NotImplementedError("A4: FP16 activation-outlier path")
         self.a_bits = a_bits
-        idx = torch.as_tensor([] if weight_idx is None else weight_idx, dtype=torch.long)
+        idx = torch.empty(0, dtype=torch.long) if weight_idx is None else torch.as_tensor(weight_idx).long()
         idx = idx.to(linear.weight.device)
         with torch.no_grad():
             weight = linear.weight.detach()
@@ -50,7 +50,7 @@ class QuantLinear(nn.Module):
             self.register_buffer("weight", weight)
             # the allocated sidecar, counted by exception_bytes(); the forward uses the dense weight above
             self.register_buffer("weight_idx", idx.to(torch.int32))
-            self.register_buffer("weight_sidecar", linear.weight.detach()[:, idx].half().clone())
+            self.register_buffer("weight_sidecar", linear.weight.detach()[:, idx].half())
             bias = linear.bias.detach().clone() if linear.bias is not None else None
             self.register_buffer("bias", bias)
 

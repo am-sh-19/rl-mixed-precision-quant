@@ -17,26 +17,29 @@ torch is imported lazily so the window-selection logic is testable without it.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-N_SEQS, SEQ_LEN, SEED, POOL_DOCS = 128, 512, 0, 5000
-TOP_FRAC = 0.01  # "top 1% of channels" in the concentration statistics
+from ..eval.perplexity import ids_sha256
 
+if TYPE_CHECKING:  # evaluator will import calib (TorchEvaluator, A5): import it only for typing here
+    from ..evaluator import SalienceStats
+
+N_SEQS, SEQ_LEN, SEED, POOL_DOCS = 128, 512, 0, 5000
 INDEX_PATH = "results/calib_c4_index.json"
 SCORES_PATH = "results/channel_scores_tinyllama.npz"
 OUTLIERS_PATH = "results/act_outliers_tinyllama.json"
 SALIENCE_PATH = "results/salience_tinyllama.json"
 
 
-def select_windows(
-    docs: list[list[int]], n_seqs: int = N_SEQS, seq_len: int = SEQ_LEN, seed: int = SEED
+def sample_calibration_windows(
+    docs: list[list[int]], n_seqs: int, seq_len: int, seed: int
 ) -> tuple[np.ndarray, list[dict]]:
     """Pick `n_seqs` documents (without replacement) and a random `seq_len` window from each.
 
@@ -56,10 +59,6 @@ def select_windows(
     return np.asarray(rows, dtype=np.int32), index
 
 
-def ids_sha256(ids: np.ndarray) -> str:
-    return hashlib.sha256(np.ascontiguousarray(ids, dtype=np.int32).tobytes()).hexdigest()
-
-
 def c4_calibration_batches(
     tokenizer, n_seqs: int = N_SEQS, seq_len: int = SEQ_LEN, seed: int = SEED, pool_docs: int = POOL_DOCS
 ) -> tuple[np.ndarray, dict]:
@@ -72,7 +71,7 @@ def c4_calibration_batches(
 
     stream = load_dataset("allenai/c4", "en", split="train", streaming=True)
     docs = [tokenizer(ex["text"], add_special_tokens=False)["input_ids"] for ex in islice(stream, pool_docs)]
-    ids, index = select_windows(docs, n_seqs, seq_len, seed)
+    ids, index = sample_calibration_windows(docs, n_seqs, seq_len, seed)
     meta = {
         "dataset": "allenai/c4 en train (streamed)",
         "pool_docs": pool_docs,
@@ -91,15 +90,15 @@ class CalibrationResult:
     channel_scores: dict[str, np.ndarray]  # layer key -> [in_features], mean|x| * ||W[:, c]||
     act_mean_abs: dict[str, np.ndarray]  # layer key -> [in_features], mean|x| per input channel
     outliers: dict[str, dict]  # layer key -> concentration / peakedness statistics
-    stats: object  # evaluator.SalienceStats (imported lazily: evaluator will import calib)
+    stats: SalienceStats
 
 
 def layer_index(key: str) -> int:
     return int(re.search(r"layers\.(\d+)\.", key).group(1))
 
 
-def top_share(v: np.ndarray, frac: float = TOP_FRAC) -> float:
-    """Share of the total mass held by the top `frac` of entries (v >= 0)."""
+def top_share(v: np.ndarray, frac: float = 0.01) -> float:
+    """Share of the total mass held by the top `frac` (default 1%) of entries (v >= 0)."""
     k = max(1, round(frac * v.size))
     return float(np.sort(v)[-k:].sum() / max(v.sum(), 1e-30))
 
@@ -115,6 +114,7 @@ def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
 
     from ..evaluator import SalienceStats
     from ..quant.apply import BLOCK_LINEARS
+    from ..quant.channels import weight_norm_scores
 
     acc: dict[str, dict] = {}
     hooks = []
@@ -136,7 +136,7 @@ def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
                 "sum": torch.zeros(module.in_features, device=device),
                 "tokens": 0,
                 "ratio": torch.zeros((), device=device),
-                "wnorm": module.weight.detach().float().norm(dim=0),
+                "wnorm": weight_norm_scores(module.weight),
             }
             hooks.append(module.register_forward_pre_hook(make_hook(key)))
     device = next(model.parameters()).device

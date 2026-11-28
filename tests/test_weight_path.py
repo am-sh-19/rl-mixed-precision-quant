@@ -1,3 +1,5 @@
+import copy
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -5,14 +7,13 @@ from torch import nn  # noqa: E402
 
 from rlmpq.config import TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc  # noqa: E402
 from rlmpq.memory import layer_exception_bytes  # noqa: E402
-from rlmpq.quant.apply import apply_uniform_quant  # noqa: E402
+from rlmpq.quant.apply import apply_uniform_quant, copy_sharing_block_linears  # noqa: E402
 from rlmpq.quant.channels import (  # noqa: E402
-    n_protected,
     random_scores,
     select_channels,
     weight_norm_scores,
 )
-from rlmpq.quant.fake_quant import quantize_weight_per_group  # noqa: E402
+from rlmpq.quant.fake_quant import quantize_act_per_token, quantize_weight_per_group  # noqa: E402
 from rlmpq.quant.qlinear import QuantLinear  # noqa: E402
 
 G = 128
@@ -31,7 +32,7 @@ def test_select_channels_count_order_and_ties():
     scores = torch.arange(2048, dtype=torch.float32)
     for frac in WEIGHT_FRAC_GRID:
         idx = select_channels(scores, frac)
-        assert len(idx) == n_protected(frac, 2048) == round(frac * 2048)
+        assert len(idx) == round(frac * 2048)
         assert idx.tolist() == sorted(idx.tolist()) and len(set(idx.tolist())) == len(idx)
         if len(idx):
             assert idx.min() >= 2048 - len(idx)  # the highest-scoring channels
@@ -111,8 +112,6 @@ def test_quantlinear_weight_path_matches_functional_and_keeps_activation_quant()
     idx = select_channels(weight_norm_scores(lin.weight), 0.05)
     ql = QuantLinear(lin, idx)
     x = torch.randn(5, 2 * G)
-    from rlmpq.quant.fake_quant import quantize_act_per_token
-
     ref = torch.nn.functional.linear(
         quantize_act_per_token(x, 4), quantize_weight_per_group(lin.weight, 4, G, protect=idx), lin.bias
     )
@@ -136,18 +135,8 @@ def test_exception_bytes_match_memory_accounting_for_every_linear_shape():
         assert total == pytest.approx(expected, rel=0.01), (frac, total, expected)
 
 
-def test_apply_uniform_quant_with_weight_frac_on_real_hf_llama():
-    transformers = pytest.importorskip("transformers")
-    cfg = transformers.LlamaConfig(
-        vocab_size=200,
-        hidden_size=2 * G,
-        intermediate_size=4 * G,
-        num_hidden_layers=2,
-        num_attention_heads=4,
-        num_key_value_heads=2,
-        max_position_embeddings=128,
-    )
-    model = transformers.LlamaForCausalLM(cfg).eval()
+def test_apply_uniform_quant_with_weight_frac_on_real_hf_llama(tiny_llama):
+    model = tiny_llama(layers=2)
     assert apply_uniform_quant(model, weight_frac=0.05) == 2 * 7
     for module in model.modules():
         if isinstance(module, QuantLinear):
@@ -155,3 +144,24 @@ def test_apply_uniform_quant_with_weight_frac_on_real_hf_llama():
     with torch.no_grad():
         logits = model(torch.randint(0, 200, (2, 16))).logits
     assert torch.isfinite(logits).all()
+
+
+def test_copy_sharing_block_linears_leaves_the_original_untouched(tiny_llama):
+    base = tiny_llama(layers=2)
+    x = torch.randint(0, 200, (2, 16))
+    with torch.no_grad():
+        ref = base(x).logits.clone()
+    before = {k: v.clone() for k, v in base.state_dict().items()}
+    shared, deep = copy_sharing_block_linears(base), copy.deepcopy(base)
+    q = base.model.layers[0].self_attn.q_proj
+    assert shared.model.layers[0].self_attn.q_proj is q  # block linears shared
+    assert (
+        shared.model.embed_tokens.weight.data_ptr() != base.model.embed_tokens.weight.data_ptr()
+    )  # rest copied
+    apply_uniform_quant(shared, weight_frac=0.05)
+    apply_uniform_quant(deep, weight_frac=0.05)
+    assert isinstance(base.model.layers[0].self_attn.q_proj, nn.Linear)  # original still plain FP16
+    assert all(torch.equal(before[k], v) for k, v in base.state_dict().items())
+    with torch.no_grad():
+        assert torch.equal(shared(x).logits, deep(x).logits)  # identical to the full deepcopy path
+        assert torch.equal(base(x).logits, ref)

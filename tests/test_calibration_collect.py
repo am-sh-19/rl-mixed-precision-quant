@@ -1,8 +1,6 @@
 import numpy as np
 import pytest
 
-from rlmpq.calib.salience import ids_sha256
-
 torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
 
@@ -15,29 +13,15 @@ from rlmpq.calib.salience import (  # noqa: E402
     load_channel_scores,
     save_calibration,
 )
+from rlmpq.eval.perplexity import ids_sha256  # noqa: E402
 from rlmpq.evaluator import SalienceStats  # noqa: E402
 from rlmpq.quant.apply import BLOCK_LINEARS, apply_uniform_quant  # noqa: E402
 from rlmpq.quant.channels import table_scores  # noqa: E402
 from rlmpq.quant.qlinear import QuantLinear  # noqa: E402
 
 
-def _tiny_llama(layers=3):
-    transformers = pytest.importorskip("transformers")
-    torch.manual_seed(0)
-    cfg = transformers.LlamaConfig(
-        vocab_size=200,
-        hidden_size=256,
-        intermediate_size=512,
-        num_hidden_layers=layers,
-        num_attention_heads=4,
-        num_key_value_heads=2,
-        max_position_embeddings=128,
-    )
-    return transformers.LlamaForCausalLM(cfg).eval()
-
-
-def test_collect_matches_an_independent_hook_and_leaves_the_model_alone():
-    model = _tiny_llama()
+def test_collect_matches_an_independent_hook_and_leaves_the_model_alone(tiny_llama):
+    model = tiny_llama()
     ids = np.random.default_rng(0).integers(0, 200, size=(6, 32)).astype(np.int32)
     before = {k: v.clone() for k, v in model.state_dict().items()}
 
@@ -63,8 +47,8 @@ def test_collect_matches_an_independent_hook_and_leaves_the_model_alone():
     assert np.mean(s.weight) == pytest.approx(1.0) and np.mean(s.act) == pytest.approx(1.0)
 
 
-def test_calibration_files_round_trip(tmp_path):
-    model = _tiny_llama(layers=2)
+def test_calibration_files_round_trip(tmp_path, tiny_llama):
+    model = tiny_llama(layers=2)
     ids = np.random.default_rng(1).integers(0, 200, size=(4, 16)).astype(np.int32)
     result = collect(model, ids)
     save_calibration(result, {"ids_sha256": ids_sha256(ids), "index": []}, root=str(tmp_path))
@@ -77,8 +61,8 @@ def test_calibration_files_round_trip(tmp_path):
     assert stats.weight == pytest.approx(result.stats.weight) and stats.source == "c4_4x16"
 
 
-def test_table_scores_choose_the_planned_channels_by_layer_key():
-    model = _tiny_llama(layers=2)
+def test_table_scores_choose_the_planned_channels_by_layer_key(tiny_llama):
+    model = tiny_llama(layers=2)
     table = {}
     for name, module in model.named_modules():
         if name.rsplit(".", 1)[-1] in BLOCK_LINEARS and isinstance(module, nn.Linear):

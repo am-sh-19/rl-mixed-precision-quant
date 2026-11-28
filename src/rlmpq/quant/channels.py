@@ -10,14 +10,9 @@ from collections.abc import Callable
 import torch
 
 
-def n_protected(frac: float, in_features: int) -> int:
-    """Number of protected channels. Same rounding as memory.layer_exception_bytes."""
-    return round(frac * in_features)
-
-
 def select_channels(scores: torch.Tensor, frac: float) -> torch.Tensor:
     """Indices (sorted, int64) of the top round(frac * in_features) channels by score. Ties: lower index."""
-    k = n_protected(frac, scores.numel())
+    k = round(frac * scores.numel())  # same rounding as memory.layer_exception_bytes
     top = torch.argsort(scores, descending=True, stable=True)[:k]
     return top.sort().values
 

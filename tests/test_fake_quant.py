@@ -160,19 +160,9 @@ def test_quantlinear_activation_exception_path_not_implemented_yet():
     QuantLinear(lin, weight_idx=torch.tensor([], dtype=torch.long), act_frac=0.0)  # empty = uniform
 
 
-def test_apply_uniform_quant_on_real_hf_llama_structure():
+def test_apply_uniform_quant_on_real_hf_llama_structure(tiny_llama):
     """Real transformers module names: a hand-built stand-in could drift from them."""
-    transformers = pytest.importorskip("transformers")
-    cfg = transformers.LlamaConfig(
-        vocab_size=200,
-        hidden_size=2 * G,
-        intermediate_size=4 * G,
-        num_hidden_layers=3,
-        num_attention_heads=4,
-        num_key_value_heads=2,
-        max_position_embeddings=128,
-    )
-    model = transformers.LlamaForCausalLM(cfg).eval()
+    model = tiny_llama(layers=3)
     model.model.layers[0].mlp.extra = nn.Linear(G, G, bias=False)  # not one of the 7: must stay FP
     assert apply_uniform_quant(model) == 3 * len(BLOCK_LINEARS)
     left = [n for n, m in model.named_modules() if isinstance(m, nn.Linear)]

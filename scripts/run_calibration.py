@@ -15,12 +15,9 @@ from pathlib import Path
 
 from rlmpq.calib.salience import (
     INDEX_PATH,
-    N_SEQS,
-    POOL_DOCS,
     SALIENCE_PATH,
     SCORES_PATH,
     SEED,
-    SEQ_LEN,
     c4_calibration_batches,
     collect,
     save_calibration,
@@ -40,7 +37,7 @@ def main():
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
-    ids, meta = c4_calibration_batches(tok, N_SEQS, SEQ_LEN, a.seed, POOL_DOCS)
+    ids, meta = c4_calibration_batches(tok, seed=a.seed)
     print(f"calibration ids {ids.shape}, sha256 {meta['ids_sha256'][:16]}...")
     old = Path(INDEX_PATH)
     if old.exists() and not a.force:
