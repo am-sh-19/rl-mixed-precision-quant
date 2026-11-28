@@ -43,9 +43,8 @@ def main():
     p.add_argument("--out", default=DEFAULT_OUT)
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--fracs", type=float, nargs="+", default=[f for f in WEIGHT_FRAC_GRID if f > 0])
-    p.add_argument(
-        "--scores", nargs="+", default=["awq", "wnorm", "random"], choices=["awq", "wnorm", "random"]
-    )
+    scores = ["awq", "wnorm", "random", "random_layer"]  # random = legacy shared-pattern control
+    p.add_argument("--scores", nargs="+", default=["awq", "wnorm", "random_layer"], choices=scores)
     p.add_argument("--channel-scores", default=SCORES_PATH, help="A6 npz, needed for --scores awq")
     p.add_argument("--act-bits", type=int, nargs="+", default=[16, 4], help="16 = activations unquantized")
     p.add_argument("--splits", nargs="+", default=["val_subset", "val"], choices=NON_TEST_SPLITS)
@@ -64,7 +63,7 @@ def main():
         apply_uniform_quant,
         copy_sharing_block_linears,
     )  # import torch: not at module scope
-    from rlmpq.quant.channels import random_scores, table_scores, weight_norm_scores
+    from rlmpq.quant.channels import random_layer_scores, random_scores, table_scores, weight_norm_scores
     from rlmpq.quant.qlinear import QuantLinear
 
     table = load_channel_scores(a.channel_scores) if "awq" in a.scores else None
@@ -72,8 +71,10 @@ def main():
     def scorer(score: str, seed: int | None):
         if score == "awq":
             return table_scores(table)
-        if score == "random":
+        if score == "random":  # legacy: identical channels in every same-width linear
             return lambda w, key: random_scores(w, seed)
+        if score == "random_layer":
+            return lambda w, key: random_layer_scores(w, seed, key)
         return weight_norm_scores  # "wnorm"; the frac-0 baseline never calls it
 
     tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
@@ -90,7 +91,7 @@ def main():
     configs = [("none", 0.0, None)]  # frac 0 = uniform W4
     for sc in a.scores:
         for f in a.fracs:
-            configs += [(sc, f, s) for s in a.seeds] if sc == "random" else [(sc, f, None)]
+            configs += [(sc, f, s) for s in a.seeds] if sc.startswith("random") else [(sc, f, None)]
     for score, frac, seed in configs:
         method = f"weight_path_{score}"
         todo = {ab: [s for s in a.splits if key(method, ab, frac, seed, s) not in done] for ab in a.act_bits}
@@ -131,7 +132,7 @@ def main():
                         method=method,
                         evaluator="torch",
                         budget_frac=0.0,
-                        seed=0,
+                        seed=seed or 0,  # the control's seed; deterministic scores are seed 0
                         split=split,
                         ppl=res.ppl,
                         exception_bytes=expected,

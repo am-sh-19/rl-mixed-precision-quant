@@ -41,6 +41,10 @@ class QuantLinear(nn.Module):
         self.a_bits = a_bits
         idx = torch.empty(0, dtype=torch.long) if weight_idx is None else torch.as_tensor(weight_idx).long()
         idx = idx.to(linear.weight.device)
+        if len(idx) and w_bits >= FULL_PRECISION_BITS:
+            raise ValueError(
+                "protected channels need quantized weights (w_bits < 16): nothing to protect otherwise"
+            )
         with torch.no_grad():
             weight = linear.weight.detach()
             if w_bits < FULL_PRECISION_BITS:

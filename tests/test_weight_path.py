@@ -1,5 +1,6 @@
 import copy
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -165,3 +166,33 @@ def test_copy_sharing_block_linears_leaves_the_original_untouched(tiny_llama):
     with torch.no_grad():
         assert torch.equal(shared(x).logits, deep(x).logits)  # identical to the full deepcopy path
         assert torch.equal(base(x).logits, ref)
+
+
+def test_random_layer_scores_are_independent_per_linear_but_reproducible():
+    from rlmpq.quant.channels import random_layer_scores
+
+    w = torch.zeros(4, 2048)
+    k1, k2 = "model.layers.0.self_attn.q_proj", "model.layers.3.mlp.gate_proj"
+    a, b = (
+        select_channels(random_layer_scores(w, 0, k1), 0.01),
+        select_channels(random_layer_scores(w, 0, k2), 0.01),
+    )
+    assert not torch.equal(a, b)  # different linears of the same width protect different channels
+    assert torch.equal(
+        a, select_channels(random_layer_scores(w, 0, k1), 0.01)
+    )  # same seed and key: same pick
+    assert not torch.equal(a, select_channels(random_layer_scores(w, 1, k1), 0.01))  # different seed differs
+    # the legacy control is shared across linears (kept only to reproduce committed rows)
+    assert torch.equal(select_channels(random_scores(w, 0), 0.01), select_channels(random_scores(w, 0), 0.01))
+
+
+def test_table_scores_reject_a_wrong_length_and_w16_rejects_protection():
+    from rlmpq.quant.channels import table_scores
+
+    w = torch.zeros(8, 256)
+    with pytest.raises(ValueError, match="scores for 256 input channels"):
+        table_scores({"k": np.arange(300, dtype=np.float32)})(w, "k")
+    lin = nn.Linear(256, 8, bias=False)
+    with pytest.raises(ValueError, match="need quantized weights"):
+        QuantLinear(lin, torch.tensor([1, 2, 3]), w_bits=16)
+    QuantLinear(lin, None, w_bits=16)  # unquantized without protection stays allowed
