@@ -46,6 +46,19 @@ independent Hugging Face implementation (`scripts/check_ppl_reference.py`, rows 
 length and split, so we do not claim one. Numbers at 512 context are not comparable to published 2048-context figures.
 `results/final_fp16.jsonl` is append-only; if a method has several rows for a split, use the latest by `timestamp`.
 
+### Reproduce the calibration and the weight-path sweep (A6, A3)
+
+On a Colab T4 (the C4 documents are streamed, so this needs network access; the committed index plus a token hash make the calibration data reproducible without committing text):
+
+```bash
+pip install -e ".[model,dev]"
+python scripts/run_calibration.py            # about 3 min; refuses if the data hash differs from results/calib_c4_index.json
+python scripts/check_calibration_overlap.py  # expect 0 shared 32-grams with WikiText val and test
+python scripts/run_weight_path.py            # about 10 min per score per activation setting; resumes where it stopped
+```
+
+`run_weight_path.py` appends to `results/final_weight_path.jsonl` and skips configs already there. Scores: `awq` (`mean|x| * ||W[:, c]||`, no scaling, Wanda-like), `act_only` (`mean|x|`, the AWQ criterion), `wnorm` (data-free), `random_layer` (seeded, independent per layer) and `random` (legacy shared-pattern control, needed only to regenerate the first committed rows). Every row is a diagnostic. Status and caveats of the A3 results are in [docs/WORKSTREAMS.md](docs/WORKSTREAMS.md).
+
 ## Layout
 
 ```
@@ -80,9 +93,19 @@ Rules that keep three people unblocked:
 - The WikiText-2 test split is held out. Evaluate only final selected configs on it.
 - Push to `main` directly, no approval needed. Pull first. Flag changes to `config.py`, `memory.py` or `evaluator.py` to the other two (a PR is the easiest way).
 
+## Related work
+
+FP16 protection of salient weight channels chosen by activation statistics is not new: LLM.int8() keeps outlier feature dimensions in higher precision [1], AWQ motivates scaling by showing that protecting about 1% of weight channels chosen by activation magnitude recovers most of the 4-bit loss [5], SpQR stores outlier weights in a sparse high-precision side structure [6], and Atom keeps outlier channels in higher precision for W4A4 serving [7]. GPTQ [8] and Wanda [9] are the standard calibration-based weight quantizer and a close relative of our `mean|x| * ||W[:, c]||` score. RL-driven per-layer precision or compression allocation is HAQ [10] and AMC [3]. Our weight path is a reimplementation of this known protection under a memory budget. The contribution under test is the joint allocation of one fixed budget across two exception types (weight channels and activation outliers) by a learned policy, evaluated by the weights-only and activations-only ablations.
+
 ## References
 
 1. T. Dettmers et al. LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale. NeurIPS 2022.
 2. G. Xiao et al. SmoothQuant: Accurate and Efficient Post-Training Quantization for Large Language Models. ICML 2023.
 3. Y. He et al. AMC: AutoML for Model Compression and Acceleration on Mobile Devices. ECCV 2018.
 4. P. Zhang et al. TinyLlama: An Open-Source Small Language Model. 2024.
+5. J. Lin et al. AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration. MLSys 2024.
+6. T. Dettmers et al. SpQR: A Sparse-Quantized Representation for Near-Lossless LLM Weight Compression. ICLR 2024.
+7. Y. Zhao et al. Atom: Low-bit Quantization for Efficient and Accurate LLM Serving. MLSys 2024.
+8. E. Frantar et al. GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers. ICLR 2023.
+9. M. Sun et al. A Simple and Effective Pruning Approach for Large Language Models (Wanda). ICLR 2024.
+10. K. Wang et al. HAQ: Hardware-Aware Automated Quantization with Mixed Precision. CVPR 2019.

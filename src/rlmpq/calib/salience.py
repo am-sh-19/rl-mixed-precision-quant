@@ -7,7 +7,8 @@ Produces:
 3. Per-layer summaries -> evaluator.SalienceStats, saved to results/salience_tinyllama.json, which
    B uses for the RL state and the static baseline (decision B-3 fixes the exact definition).
 
-Calibration data never overlaps the WikiText eval splits. Its recipe, not its text, is committed:
+Calibration data does not overlap the WikiText eval splits (measured: zero shared 32-token n-grams,
+scripts/check_calibration_overlap.py). Its recipe, not its text, is committed:
 the chosen C4 document indices and offsets plus a hash of the token ids (results/calib_c4_index.json).
 Calibration windows carry no BOS (documents tokenized without special tokens), like WikiText
 eval windows 2..N.
@@ -177,7 +178,7 @@ def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
 
 def save_calibration(result: CalibrationResult, meta: dict, root: str = ".") -> None:
     root_p = Path(root)
-    (root_p / "results").mkdir(exist_ok=True)
+    (root_p / "results").mkdir(parents=True, exist_ok=True)
     arrays = {f"score:{k}": v for k, v in result.channel_scores.items()}
     arrays.update({f"actmean:{k}": v for k, v in result.act_mean_abs.items()})
     np.savez_compressed(root_p / SCORES_PATH, **arrays)
@@ -186,7 +187,11 @@ def save_calibration(result: CalibrationResult, meta: dict, root: str = ".") -> 
     result.stats.save(root_p / SALIENCE_PATH)
 
 
-def load_channel_scores(path: str = SCORES_PATH) -> dict[str, np.ndarray]:
-    """Layer key (e.g. model.layers.3.self_attn.q_proj) -> per-input-channel score vector."""
+def load_channel_scores(path: str = SCORES_PATH, kind: str = "score") -> dict[str, np.ndarray]:
+    """Layer key (e.g. model.layers.3.self_attn.q_proj) -> per-input-channel vector.
+
+    kind "score": mean|x| * ||W[:, c]|| (the sweep's `awq` score); kind "actmean": mean|x| alone, the
+    pure activation-magnitude criterion (the sweep's `act_only`)."""
+    prefix = f"{kind}:"
     with np.load(path) as z:
-        return {k.removeprefix("score:"): z[k] for k in z.files if k.startswith("score:")}
+        return {k.removeprefix(prefix): z[k] for k in z.files if k.startswith(prefix)}

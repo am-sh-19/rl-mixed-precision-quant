@@ -14,7 +14,9 @@ sidecar bytes are checked against memory.exception_bytes (within 1%). Resumable:
 import argparse
 import dataclasses
 import gc
+import json
 import time
+from pathlib import Path
 
 from rlmpq.calib.salience import SCORES_PATH
 from rlmpq.config import TINYLLAMA, WEIGHT_FRAC_GRID, QuantConfig
@@ -43,9 +45,10 @@ def main():
     p.add_argument("--out", default=DEFAULT_OUT)
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--fracs", type=float, nargs="+", default=[f for f in WEIGHT_FRAC_GRID if f > 0])
-    scores = ["awq", "wnorm", "random", "random_layer"]  # random = legacy shared-pattern control
+    # awq: mean|x|*||W[:, c]||; act_only: mean|x| alone; random = legacy shared-pattern control
+    scores = ["awq", "act_only", "wnorm", "random", "random_layer"]
     p.add_argument("--scores", nargs="+", default=["awq", "wnorm", "random_layer"], choices=scores)
-    p.add_argument("--channel-scores", default=SCORES_PATH, help="A6 npz, needed for --scores awq")
+    p.add_argument("--channel-scores", default=SCORES_PATH, help="A6 npz, for --scores awq / act_only")
     p.add_argument("--act-bits", type=int, nargs="+", default=[16, 4], help="16 = activations unquantized")
     p.add_argument("--splits", nargs="+", default=["val_subset", "val"], choices=NON_TEST_SPLITS)
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2], help="seeds of the random control")
@@ -66,11 +69,20 @@ def main():
     from rlmpq.quant.channels import random_layer_scores, random_scores, table_scores, weight_norm_scores
     from rlmpq.quant.qlinear import QuantLinear
 
-    table = load_channel_scores(a.channel_scores) if "awq" in a.scores else None
+    tables = {}
+    if "awq" in a.scores:
+        tables["awq"] = load_channel_scores(a.channel_scores, "score")
+    if "act_only" in a.scores:
+        tables["act_only"] = load_channel_scores(a.channel_scores, "actmean")
+
+    calib_hash = None  # which calibration draw produced the scores: sits next to the scores file
+    index = Path(a.channel_scores).with_name("calib_c4_index.json")
+    if tables and index.exists():
+        calib_hash = json.loads(index.read_text())["ids_sha256"]
 
     def scorer(score: str, seed: int | None):
-        if score == "awq":
-            return table_scores(table)
+        if score in tables:
+            return table_scores(tables[score])
         if score == "random":  # legacy: identical channels in every same-width linear
             return lambda w, key: random_scores(w, seed)
         if score == "random_layer":
@@ -124,6 +136,7 @@ def main():
                     "weight_frac": frac,
                     "seed": seed,
                     "measured_exception_bytes": measured,
+                    "calibration_ids_sha256": calib_hash if score in tables else None,
                     **eval_meta(res, a.batch_size, env),
                 }
                 notes = f"{dt:.1f}s eval, {env['gpu']}; A3 diagnostic; deterministic, 1 run"

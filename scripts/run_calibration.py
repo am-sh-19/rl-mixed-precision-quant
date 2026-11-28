@@ -31,6 +31,11 @@ def main():
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--seed", type=int, default=SEED)
     p.add_argument("--force", action="store_true", help="overwrite results even if the data hash changed")
+    p.add_argument(
+        "--out-root",
+        default=".",
+        help="write results/ under this folder (e.g. calib_seed1 for a second calibration draw)",
+    )
     a = p.parse_args()
 
     import torch
@@ -39,7 +44,7 @@ def main():
     tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
     ids, meta = c4_calibration_batches(tok, seed=a.seed)
     print(f"calibration ids {ids.shape}, sha256 {meta['ids_sha256'][:16]}...")
-    old = Path(INDEX_PATH)
+    old = Path(a.out_root) / INDEX_PATH
     if old.exists() and not a.force:
         committed = json.loads(old.read_text())["ids_sha256"]
         if committed != meta["ids_sha256"]:
@@ -50,9 +55,9 @@ def main():
     t0 = time.time()
     result = collect(model, ids, a.batch_size)
     print(f"collected {len(result.channel_scores)} linears in {time.time() - t0:.1f}s")
-    save_calibration(result, meta)
+    save_calibration(result, meta, root=a.out_root)
     s = result.stats
-    print(f"saved {SCORES_PATH} and {SALIENCE_PATH} (source {s.source})")
+    print(f"saved {SCORES_PATH} and {SALIENCE_PATH} under {a.out_root} (source {s.source})")
     print("layer  weight-salience  act-salience")
     for i, (w, x) in enumerate(zip(s.weight, s.act, strict=True)):
         print(f"{i:5d}  {w:15.3f}  {x:12.3f}")

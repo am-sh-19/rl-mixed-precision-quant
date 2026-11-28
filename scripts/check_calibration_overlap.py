@@ -1,0 +1,50 @@
+"""Decontamination check: do the C4 calibration windows share any n-gram with the WikiText eval splits?
+
+python scripts/check_calibration_overlap.py     # needs network (C4 is streamed) and the TinyLlama tokenizer
+Exits non-zero if any 32-token n-gram is shared with the WikiText validation or test token stream.
+A planted overlap (a WikiText slice) must be detected, so a zero result means something.
+"""
+
+import json
+import sys
+
+import numpy as np
+
+from rlmpq.calib.salience import INDEX_PATH, c4_calibration_batches
+from rlmpq.config import TINYLLAMA
+from rlmpq.eval.perplexity import load_token_ids
+
+N = 32
+
+
+def grams(a) -> set[bytes]:
+    a = np.ascontiguousarray(a, dtype=np.int32)
+    return {a[i : i + N].tobytes() for i in range(len(a) - N + 1)}
+
+
+def main() -> int:
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
+    ids, meta = c4_calibration_batches(tok)
+    committed = json.load(open(INDEX_PATH))["ids_sha256"]
+    if meta["ids_sha256"] != committed:
+        print(f"calibration ids differ from the committed index ({committed[:16]}...)")
+        return 2
+    calib = set().union(*(grams(row) for row in ids))
+    print(f"calibration: {len(ids)} windows, {len(calib)} distinct {N}-grams")
+    shared_total = 0
+    for split in ("val", "test"):
+        stream = np.asarray(load_token_ids(tok, split), dtype=np.int32)
+        shared = len(calib & grams(stream))
+        shared_total += shared
+        print(f"WikiText {split}: {len(stream)} tokens, shared {N}-grams with calibration: {shared}")
+    stream = np.asarray(load_token_ids(tok, "val"), dtype=np.int32)
+    planted = len(grams(stream[1000:1100]) & grams(stream))
+    assert planted == 100 - N + 1, planted  # the detector finds a known overlap
+    print("detector sanity: planted 100-token overlap found")
+    return 1 if shared_total else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -51,13 +51,14 @@ def test_calibration_files_round_trip(tmp_path, tiny_llama):
     model = tiny_llama(layers=2)
     ids = np.random.default_rng(1).integers(0, 200, size=(4, 16)).astype(np.int32)
     result = collect(model, ids)
-    save_calibration(result, {"ids_sha256": ids_sha256(ids), "index": []}, root=str(tmp_path))
+    root = tmp_path / "calib_seed1"  # an --out-root that does not exist yet
+    save_calibration(result, {"ids_sha256": ids_sha256(ids), "index": []}, root=str(root))
     for rel in (INDEX_PATH, SCORES_PATH, OUTLIERS_PATH, SALIENCE_PATH):
-        assert (tmp_path / rel).exists()
-    loaded = load_channel_scores(str(tmp_path / SCORES_PATH))
+        assert (root / rel).exists()
+    loaded = load_channel_scores(str(root / SCORES_PATH))
     assert loaded.keys() == result.channel_scores.keys()
     assert all(np.array_equal(loaded[k], result.channel_scores[k]) for k in loaded)
-    stats = SalienceStats.load(tmp_path / SALIENCE_PATH)
+    stats = SalienceStats.load(root / SALIENCE_PATH)
     assert stats.weight == pytest.approx(result.stats.weight) and stats.source == "c4_4x16"
 
 

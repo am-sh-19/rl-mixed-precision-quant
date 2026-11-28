@@ -196,3 +196,49 @@ def test_table_scores_reject_a_wrong_length_and_w16_rejects_protection():
     with pytest.raises(ValueError, match="need quantized weights"):
         QuantLinear(lin, torch.tensor([1, 2, 3]), w_bits=16)
     QuantLinear(lin, None, w_bits=16)  # unquantized without protection stays allowed
+
+
+def test_weight_is_reconstructible_from_int4_codes_scales_and_sidecar():
+    """A deployed layer stores int4 codes, per-group FP16 scale/zero and the FP16 sidecar by index.
+
+    Rebuild the dense weight from exactly those pieces, with the protected columns' int4 codes zeroed
+    (they are don't-care), and require bit equality with the weight QuantLinear's forward uses."""
+    torch.manual_seed(5)
+    out, inn = 24, 4 * G
+    lin = nn.Linear(inn, out, bias=False).half()
+    lin.weight.data[:, [7, 300]] *= 30  # outlier channels worth protecting
+    idx = torch.tensor([7, 300])
+    ql = QuantLinear(lin, idx)
+
+    w = lin.weight.detach().float().reshape(out, inn // G, G)
+    keep = torch.ones(inn, dtype=torch.bool)
+    keep[idx] = False
+    kg = keep.reshape(1, -1, G)
+    wmin = torch.where(kg, w, torch.full_like(w, float("inf"))).amin(-1, keepdim=True)
+    wmax = torch.where(kg, w, torch.full_like(w, float("-inf"))).amax(-1, keepdim=True)
+    rng = wmax - wmin
+    scale = torch.where(rng > 0, rng / 15, torch.ones_like(rng)).half()  # stored as FP16
+    zero = (-wmin / scale.float()).half()  # stored as FP16
+    codes = torch.clamp(torch.round(w / scale.float() + zero.float()), 0, 15).to(torch.uint8)
+    codes = codes.reshape(out, inn)
+    codes[:, idx] = 0  # protected columns carry no information in the int4 tensor
+    assert codes.max() <= 15 and codes.dtype == torch.uint8
+
+    rebuilt = ((codes.reshape(out, -1, G).float() - zero.float()) * scale.float()).reshape(out, inn).half()
+    rebuilt[:, ql.weight_idx.long()] = ql.weight_sidecar  # scatter the FP16 sidecar back by index
+    assert torch.equal(rebuilt, ql.weight)
+
+
+def test_load_channel_scores_kinds(tmp_path):
+    import numpy as np
+
+    from rlmpq.calib.salience import SCORES_PATH, load_channel_scores
+
+    (tmp_path / "results").mkdir()
+    np.savez_compressed(
+        tmp_path / SCORES_PATH,
+        **{"score:a.b": np.array([1.0, 2.0]), "actmean:a.b": np.array([3.0, 4.0])},
+    )
+    path = str(tmp_path / SCORES_PATH)
+    assert load_channel_scores(path)["a.b"].tolist() == [1.0, 2.0]
+    assert load_channel_scores(path, "actmean")["a.b"].tolist() == [3.0, 4.0]
