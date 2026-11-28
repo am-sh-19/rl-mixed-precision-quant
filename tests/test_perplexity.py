@@ -111,7 +111,7 @@ def test_has_row_guard(tmp_path):
     assert "test" not in mod.NON_TEST_SPLITS
 
 
-@pytest.mark.parametrize("name", ["run_baselines", "run_weight_path"])
+@pytest.mark.parametrize("name", ["run_baselines", "run_weight_path", "run_calibration"])
 def test_scripts_import_without_torch(name):
     """CI installs no torch: the scripts' module scope must not need it."""
     import subprocess

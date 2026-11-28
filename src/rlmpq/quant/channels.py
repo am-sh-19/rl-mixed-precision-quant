@@ -5,6 +5,8 @@ Scores are per input channel of one linear; higher = protect first. A3 ships dat
 (mean|x| * ||W[:, c]||) behind the same interface: any function from a weight to a score tensor.
 """
 
+from collections.abc import Callable
+
 import torch
 
 
@@ -20,9 +22,20 @@ def select_channels(scores: torch.Tensor, frac: float) -> torch.Tensor:
     return top.sort().values
 
 
-def weight_norm_scores(weight: torch.Tensor) -> torch.Tensor:
-    """Data-free: L2 norm of each input channel's weight column, [in_features]."""
+def weight_norm_scores(weight: torch.Tensor, key: str = "") -> torch.Tensor:
+    """Data-free: L2 norm of each input channel's weight column, [in_features]. `key` is unused."""
     return weight.detach().float().norm(dim=0)
+
+
+def table_scores(table: dict) -> Callable[[torch.Tensor, str], torch.Tensor]:
+    """Scores looked up per linear from a table keyed like model.layers.3.self_attn.q_proj.
+
+    Used with the A6 calibration scores (calib.salience.load_channel_scores)."""
+
+    def scores(weight: torch.Tensor, key: str) -> torch.Tensor:
+        return torch.as_tensor(table[key], dtype=torch.float32, device=weight.device)
+
+    return scores
 
 
 def random_scores(weight: torch.Tensor, seed: int = 0) -> torch.Tensor:

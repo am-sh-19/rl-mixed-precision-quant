@@ -19,12 +19,13 @@ def apply_uniform_quant(
     a_bits: int = 4,
     group_size: int = 128,
     weight_frac: float = 0.0,
-    scores_fn: Callable[[torch.Tensor], torch.Tensor] = weight_norm_scores,
+    scores_fn: Callable[[torch.Tensor, str], torch.Tensor] = weight_norm_scores,
 ) -> int:
     """Replace every decoder-block linear with a QuantLinear, IN PLACE. Returns how many were replaced.
 
     `weight_frac` > 0 protects that fraction of each linear's input channels (A3), chosen by
-    `scores_fn(weight)`; the same fraction in every layer. A5's apply_config will set it per layer.
+    `scores_fn(weight, key)` with key like "model.layers.3.self_attn.q_proj"; the same fraction in
+    every layer. A5's apply_config will set it per layer.
 
     Quantizes the weights currently in `model`, so call it on a freshly loaded FP16 model and never
     on one that was already quantized (that would quantize twice). QuantLinear keeps only the
@@ -35,10 +36,11 @@ def apply_uniform_quant(
     if any(isinstance(m, QuantLinear) for m in model.modules()):
         raise ValueError("model already contains QuantLinear; apply to a freshly loaded FP16 model")
     n = 0
-    for parent in list(model.modules()):
+    for parent_name, parent in list(model.named_modules()):
         for name, child in list(parent.named_children()):
             if name in BLOCK_LINEARS and isinstance(child, nn.Linear):
-                idx = select_channels(scores_fn(child.weight), weight_frac) if weight_frac else None
+                key = f"{parent_name}.{name}" if parent_name else name
+                idx = select_channels(scores_fn(child.weight, key), weight_frac) if weight_frac else None
                 setattr(parent, name, QuantLinear(child, idx, 0.0, w_bits, a_bits, group_size))
                 n += 1
     return n

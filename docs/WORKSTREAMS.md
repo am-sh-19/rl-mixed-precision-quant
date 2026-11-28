@@ -58,6 +58,8 @@ Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs ch
 
 **A-3 decided (A3):** protected input channels keep their exact FP16 weight columns and are excluded from every quantization group's min/max (so outliers do not stretch the others' scale); the tensor stays dense and their input activations stay 4-bit. The only extra memory is the FP16 sidecar (out_features x 2 B per channel) plus an int32 index, which is exactly what `memory.py` counts, so `memory.py` is unchanged. `QuantLinear.exception_bytes()` is asserted against `memory.exception_bytes` (tests, and at runtime in the sweep). Channel scores are pluggable (`quant/channels.py`): A3 uses data-free column norms and a random control; A6 adds AWQ-style scores. Protecting a channel's activations in FP16 would be a separate, uncounted memory cost and was not chosen.
 
+**A6 definitions (confirm for decision B-3, the static baseline):** channel score = `mean|x| * ||W[:, c]||` over the 128 x 512 C4 calibration tokens (AWQ-style). `SalienceStats.weight[l]` = mean over the layer's 7 linears of the share of score mass in the top 1% of channels (how much protecting them buys); `SalienceStats.act[l]` = mean over the 7 linears of the per-token max/mean ratio of activation magnitudes (what a per-token 4-bit scale pays for the largest value); both normalized to mean 1 over layers. Extra evidence per linear is in `results/act_outliers_tinyllama.json`. The C4 recipe (document indices, offsets, token hash) is committed in `results/calib_c4_index.json`; the text is not.
+
 ## Block B: Search
 
 | # | Task | Owner | Done when | Target |
