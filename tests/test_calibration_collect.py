@@ -76,3 +76,27 @@ def test_table_scores_choose_the_planned_channels_by_layer_key(tiny_llama):
     quant = {n: m for n, m in model.named_modules() if isinstance(m, QuantLinear)}
     assert quant["model.layers.0.self_attn.q_proj"].weight_idx.tolist() == [3, 5]
     assert quant["model.layers.1.mlp.up_proj"].weight_idx.tolist() == [0, 1]
+
+
+def test_salience_stats_follow_their_definitions(tiny_llama):
+    """SalienceStats.weight is the top-1% score share and .act the per-token max/mean ratio, each averaged
+    over a block's 7 linears and normalized to mean 1 (the A6 definitions B builds on). Swapping the two,
+    or summarizing a different statistic, must fail."""
+    model = tiny_llama()
+    with torch.no_grad():
+        model.model.layers[1].mlp.down_proj.weight[:, :3] *= 200  # concentrate block 1's score mass
+    ids = np.random.default_rng(2).integers(0, 200, size=(6, 32)).astype(np.int32)
+    res = collect(model, ids, batch_size=4)
+
+    def per_layer(stat):
+        raw = [
+            np.mean([o[stat] for k, o in res.outliers.items() if f"layers.{layer}." in k])
+            for layer in range(3)
+        ]
+        return np.array(raw) / np.mean(raw)
+
+    weight, act = per_layer("score_top1pct_share"), per_layer("token_max_over_mean")
+    assert res.stats.weight == pytest.approx(weight) and res.stats.act == pytest.approx(act)
+    assert int(np.argmax(res.stats.weight)) == 1  # the block whose scores were concentrated
+    assert not np.allclose(weight, act, rtol=1e-3)  # so a swap is visible
+    assert not np.allclose(act, per_layer("act_max_over_median"), rtol=1e-3)  # and so is the wrong statistic

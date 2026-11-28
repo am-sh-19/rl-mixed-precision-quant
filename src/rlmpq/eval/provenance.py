@@ -1,6 +1,7 @@
 """Helpers shared by the scripts that write result rows (torch is imported lazily: CI has none)."""
 
 import platform
+from pathlib import Path
 
 from ..results import load_results
 from .perplexity import SEQ_LEN
@@ -35,6 +36,49 @@ def eval_meta(res, batch_size: int, env: dict) -> dict:
         "token_sha256": res.token_sha256,
         **env,
     }
+
+
+def model_revision(hf_id: str) -> str | None:
+    """Commit hash of the cached snapshot `from_pretrained(hf_id)` loads, or None if it cannot be told.
+
+    `model.config._commit_hash` is None with the transformers we run, so the rows that relied on it record
+    no revision; the snapshot folder name is the commit."""
+    try:
+        from huggingface_hub import snapshot_download
+
+        return Path(snapshot_download(hf_id, local_files_only=True)).name
+    except Exception:
+        return None
+
+
+COMPARABLE_ANYWHERE = ("fp16", "fp16_sanity")  # unquantized: no 4-bit rounding to amplify numeric differences
+
+
+def assert_one_environment(rows: list[dict]) -> None:
+    """Raise ValueError unless all quantized rows were scored in one (GPU type, batch size, torch version).
+
+    A quantized model's perplexity is deterministic within one such environment but differs between them,
+    so rows from two must not share a table or a figure. A real-evaluator row that does not record its GPU
+    is refused too: it cannot be shown to be comparable. Exempt: stub rows and the unquantized
+    COMPARABLE_ANYWHERE methods."""
+    envs: dict[tuple, list[str]] = {}
+    for r in rows:
+        if r.get("evaluator") == "stub" or r.get("method") in COMPARABLE_ANYWHERE:
+            continue
+        meta = r.get("config", {}).get("meta", {})
+        if not meta.get("gpu"):
+            raise ValueError(
+                f"row {r.get('run_id', '?')} ({r.get('method')}) does not record the GPU it was scored on"
+            )
+        envs.setdefault((meta["gpu"], meta.get("batch_size"), meta.get("torch")), []).append(
+            r.get("run_id", "?")
+        )
+    if len(envs) > 1:
+        seen = "; ".join(
+            f"{gpu}, batch {bs}, torch {tv}: {len(ids)} rows (e.g. {ids[0]})"
+            for (gpu, bs, tv), ids in envs.items()
+        )
+        raise ValueError(f"rows from {len(envs)} evaluation environments cannot be compared: {seen}")
 
 
 def environment() -> dict:

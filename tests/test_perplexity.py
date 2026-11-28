@@ -22,6 +22,12 @@ def test_short_stream_gives_no_windows():
     assert make_windows(list(range(511)), 512) == []
 
 
+def test_a_stream_that_is_an_exact_multiple_keeps_its_last_window():
+    w = make_windows(list(range(1024)), 512)
+    assert len(w) == 2 and w[-1][-1] == 1023
+    assert len(make_windows(list(range(512)), 512)) == 1
+
+
 def test_val_subset_is_prefix_of_val():
     w = make_windows(list(range(512 * (VAL_SUBSET_WINDOWS + 10))))
     assert select_windows(w, "val_subset") == w[:VAL_SUBSET_WINDOWS]
@@ -78,6 +84,47 @@ def test_wikitext2_ppl_scoring_loop(monkeypatch):
     other = perplexity.wikitext2_eval(NextTokenOracle(), None, "val", seq_len=seq_len, batch_size=2)
     assert other.token_sha256 != res.token_sha256
     assert perplexity.wikitext2_ppl(NextTokenOracle(), None, "val", seq_len, 2) == pytest.approx(other.ppl)
+
+
+def test_scoring_matches_a_float64_reference_when_token_losses_differ(monkeypatch):
+    """The oracle test above has the same tiny loss at every token, so it cannot see a mis-weighted batch.
+    Here a bigram table gives every token a different loss; the reference is float64 NumPy. A partial last
+    batch counted as a full one, a mean of batch means or a dropped fp32 cast all move the result."""
+    torch = pytest.importorskip("torch")
+    import numpy as np
+
+    from rlmpq.eval import perplexity
+
+    vocab, seq_len, n_windows = 11, 9, 5
+    table = (torch.randn(vocab, vocab, generator=torch.Generator().manual_seed(0)) * 3).half()
+
+    class Out:
+        def __init__(self, logits):
+            self.logits = logits
+
+    class Bigram(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.dummy = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, x):
+            return Out(table[x])  # fp16 logits, like the real model
+
+    ids = np.random.default_rng(1).integers(0, vocab, size=seq_len * n_windows + 4).tolist()
+    monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids)
+    t = table.double().numpy()
+    nll = 0.0
+    for i in range(n_windows):
+        w = np.array(ids[i * seq_len : (i + 1) * seq_len])
+        logits = t[w[:-1]]
+        logp = logits - np.log(np.exp(logits).sum(-1, keepdims=True))
+        nll -= logp[np.arange(seq_len - 1), w[1:]].sum()
+    ref = math.exp(nll / (n_windows * (seq_len - 1)))
+    assert ref > 3  # far from 1: an aggregation error changes it visibly
+    for batch_size in (1, 2, 3, 4, 5, 8):  # 2, 3, 4 and 8 leave a partial last batch
+        res = perplexity.wikitext2_eval(Bigram(), None, "val", seq_len=seq_len, batch_size=batch_size)
+        assert res.ppl == pytest.approx(ref, rel=1e-5), batch_size
+        assert res.n_tokens == n_windows * (seq_len - 1)
 
 
 def _load_script():

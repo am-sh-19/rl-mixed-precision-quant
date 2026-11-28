@@ -242,3 +242,29 @@ def test_load_channel_scores_kinds(tmp_path):
     path = str(tmp_path / SCORES_PATH)
     assert load_channel_scores(path)["a.b"].tolist() == [1.0, 2.0]
     assert load_channel_scores(path, "actmean")["a.b"].tolist() == [3.0, 4.0]
+
+
+def test_forward_equals_the_4bit_path_plus_the_fp16_sidecar_path():
+    """Proposal: protected channels are stored and multiplied in FP16. The forward uses one dense tensor,
+    so check it against the two-path form built only from what is stored: the 4-bit tensor (protected
+    columns carry nothing) and the FP16 sidecar gathered by its index."""
+    torch.manual_seed(6)
+    lin = nn.Linear(4 * G, 48, bias=True).half()
+    lin.weight.data[:, [9, 300]] *= 20  # outlier channels worth protecting
+    idx = torch.tensor([9, 300, 301])
+    ql = QuantLinear(lin, idx, act_frac=0.02)
+    x = (torch.randn(4, 6, 4 * G) * 3).half()
+    x[0, 0, 17] = 400.0  # an activation outlier, so the A4 path is active too
+    xq = quantize_act_per_token(x, 4, ql.act_k).float()
+    main = ql.weight.float().clone()
+    main[:, idx] = 0.0
+    side = xq[..., ql.weight_idx.long()] @ ql.weight_sidecar.float().T
+    two_path = xq @ main.T + side + ql.bias.float()
+    merged = torch.nn.functional.linear(xq, ql.weight.float(), ql.bias.float())
+    assert torch.allclose(two_path, merged, rtol=1e-5, atol=1e-3)  # fp32: only the summation order differs
+    assert torch.allclose(ql(x).float(), two_path, rtol=2e-2, atol=0.5)  # the fp16 forward, to half precision
+    assert torch.equal(
+        ql.weight_sidecar, lin.weight.detach()[:, idx]
+    )  # the sidecar is the original FP16 columns
+    wrong = xq[..., (ql.weight_idx.long() + 1)] @ ql.weight_sidecar.float().T  # sidecar on the wrong channels
+    assert not torch.allclose(xq @ main.T + wrong + ql.bias.float(), merged, rtol=1e-5, atol=1e-3)

@@ -256,3 +256,19 @@ def test_resume_key_separates_calibration_draws():
     assert mod.row_key(row("aaa")) != mod.row_key(row("bbb"))
     assert mod.row_key(row("aaa")) == ("act_path_topk", "w4a4_awq", 0.01, None, "val", "aaa")
     assert set(mod.SELECTS) >= mod.CONTROLS | {"topk", "random_layer", "random"}
+
+
+@pytest.mark.parametrize("act_frac", [0.0, 0.02])
+def test_a_window_scores_the_same_alone_and_inside_a_batch(act_frac):
+    """Nothing in the quantized forward looks across the batch: scales and top-k are per token. In float32
+    on the CPU a token's output is bit-identical whether its window is alone or one of eight, so a
+    perplexity that moves with the batch size comes from the numerics underneath, not from this code."""
+    torch.manual_seed(7)
+    ql = QuantLinear(nn.Linear(256, 48, bias=True), weight_idx=torch.tensor([3, 70, 200]), act_frac=act_frac)
+    x = _heavy_tokens(tokens=8 * 16, width=256).reshape(8, 16, 256)
+    together = quantize_act_per_token(x, 4, ql.act_k)
+    for i in range(8):
+        assert torch.equal(quantize_act_per_token(x[i : i + 1], 4, ql.act_k), together[i : i + 1])
+    out = ql(x)
+    for i in range(8):
+        assert torch.allclose(ql(x[i : i + 1]), out[i : i + 1], rtol=0, atol=1e-5)  # matmul blocking only
