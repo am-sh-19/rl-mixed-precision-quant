@@ -49,7 +49,7 @@ def _row_signature(row: dict) -> tuple[tuple, str | None]:
 
 def _result_from_row(row: dict) -> EvalResult:
     meta = row.get("config", {}).get("meta", {})
-    extra = {k: v for k, v in meta.items() if k not in ("method", "seed", "n_episodes")}
+    extra = {k: v for k, v in meta.items() if k not in ("method", "seed", "n_episodes", "min_act_frac")}
     return EvalResult(
         ppl=float(row["ppl"]),
         exception_bytes=float(row["exception_bytes"]),

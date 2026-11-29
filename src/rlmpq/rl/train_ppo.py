@@ -14,25 +14,30 @@ from .env import AllocationEnv
 
 def ppo_hyperparams(episodes: int, n_layers: int = 22) -> dict:
     """Return MaskablePPO hyperparameters sized for `episodes` x `n_layers`-step episodes."""
-    batch_size = n_layers * 2
-    raw_steps = max(batch_size, min(episodes, 8) * n_layers)
-    n_steps = max(batch_size, (raw_steps // batch_size) * batch_size)
+    batch_size = n_layers
+    n_steps = n_layers * (2 if episodes >= 2 else 1)
     return {
         "n_steps": n_steps,
         "batch_size": batch_size,
-        "n_epochs": 4,
+        "n_epochs": 6,
         "gamma": 1.0,
         "gae_lambda": 0.95,
-        "ent_coef": 0.02,
-        "learning_rate": 3e-4,
+        "ent_coef": 0.01,
+        "learning_rate": 5e-4,
         "verbose": 0,
     }
 
 
 def _checkpoint_paths(
-    checkpoint_dir: str | Path, evaluator_name: str, mode: str, budget_frac: float, seed: int
+    checkpoint_dir: str | Path,
+    evaluator_name: str,
+    mode: str,
+    budget_frac: float,
+    seed: int,
+    min_act_frac: float = 0.0,
 ) -> tuple[Path, Path]:
-    stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}_s{seed}"
+    ma_tag = f"_ma{int(round(min_act_frac * 10000))}" if min_act_frac > 0.0 else ""
+    stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}{ma_tag}_s{seed}"
     ckpt_dir = Path(checkpoint_dir)
     return ckpt_dir / f"{stem}.zip", ckpt_dir / f"{stem}_state.json"
 
@@ -139,12 +144,15 @@ def train(
     checkpoint_every: int = 20,
     on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
     max_unique_evals: int | None = None,
+    min_act_frac: float = 0.0,
+    reward_scale: float | None = None,
     ppo_cls=None,
     masker_cls=None,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
     """Train MaskablePPO over `AllocationEnv` and return `(best_cfg, best_res, trials)`."""
     if episodes < 1:
         raise ValueError(f"episodes must be >= 1, got {episodes}")
+    effective_reward_scale = (10.0 if min_act_frac > 0.0 else 1.0) if reward_scale is None else reward_scale
 
     episodes_done = 0
     unique_keys: set[str] = set()
@@ -156,7 +164,9 @@ def train(
     has_checkpoint = False
 
     if checkpoint_dir is not None:
-        ckpt_zip, ckpt_state = _checkpoint_paths(checkpoint_dir, evaluator.name, mode, budget_frac, seed)
+        ckpt_zip, ckpt_state = _checkpoint_paths(
+            checkpoint_dir, evaluator.name, mode, budget_frac, seed, min_act_frac=min_act_frac
+        )
         if ckpt_state.exists():
             episodes_done, unique_keys, best_cfg, best_res, trials = _load_state(ckpt_state)
             has_checkpoint = ckpt_zip.exists()
@@ -203,6 +213,8 @@ def train(
         latency_weight=latency_weight,
         mode=mode,
         on_eval=_on_episode_eval,
+        min_act_frac=min_act_frac,
+        reward_scale=effective_reward_scale,
     )
     masked_env = masker_cls(env, lambda e: e.action_masks())
     remaining_episodes = max(1, episodes - episodes_done)

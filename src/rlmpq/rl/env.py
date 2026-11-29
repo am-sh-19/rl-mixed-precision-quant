@@ -50,17 +50,32 @@ class AllocationEnv(gym.Env):
         mode: str = "joint",
         ref_ppl: float | None = None,
         on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+        min_act_frac: float = 0.0,
+        reward_scale: float = 1.0,
     ):
         super().__init__()
         if mode not in _VALID_MODES:
             raise ValueError(f"mode must be one of {_VALID_MODES}, got {mode!r}")
+        if min_act_frac not in ACT_FRAC_GRID:
+            raise ValueError(f"min_act_frac must be in {ACT_FRAC_GRID}, got {min_act_frac!r}")
+        if mode == "weight_only" and min_act_frac > 0.0:
+            raise ValueError("weight_only mode requires min_act_frac=0.0")
         self.ev = evaluator
         self.budget_frac = budget_frac
         self.latency_weight = latency_weight
         self.mode = mode
         self.on_eval = on_eval
+        self.min_act_frac = float(min_act_frac)
+        self.reward_scale = float(reward_scale)
         self.spec = QuantConfig.uniform(budget_frac).model
         self.budget = budget_bytes(self.spec, budget_frac)
+        self._reserve_unit = (
+            layer_exception_bytes(self.spec, LayerAlloc(0.0, self.min_act_frac))
+            if self.min_act_frac > 0.0
+            else 0.0
+        )
+        if self._reserve_unit * self.spec.n_layers > self.budget + 1e-6:
+            raise ValueError("budget too small to reserve min_act_frac across all layers")
         sal = evaluator.salience()
         self.w_sal, self.a_sal = np.asarray(sal.weight), np.asarray(sal.act)
         self.costs = np.array([layer_exception_bytes(self.spec, LayerAlloc(w, a)) for w, a in ACTIONS])
@@ -70,10 +85,14 @@ class AllocationEnv(gym.Env):
             self._mode_mask = np.array([a == 0.0 for _, a in ACTIONS], dtype=bool)
         else:
             self._mode_mask = np.array([w == 0.0 for w, _ in ACTIONS], dtype=bool)
+        if self.min_act_frac > 0.0:
+            self._mode_mask &= np.array([a >= self.min_act_frac for _, a in ACTIONS], dtype=bool)
         if ref_ppl is not None:
             self.ref_ppl, self.ref_latency = float(ref_ppl), None
         else:
-            ref = evaluator.evaluate(QuantConfig.uniform(budget_frac), split="val_subset")
+            ref = evaluator.evaluate(
+                QuantConfig.uniform(budget_frac, act_frac=self.min_act_frac), split="val_subset"
+            )
             self.ref_ppl, self.ref_latency = ref.ppl, ref.latency_ms
         self.action_space = gym.spaces.Discrete(len(ACTIONS))
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(7,), dtype=np.float32)
@@ -82,10 +101,20 @@ class AllocationEnv(gym.Env):
         n = self.spec.n_layers
         l = min(self.layer, n - 1)
         prev = self.allocs[-1] if self.allocs else LayerAlloc()
+        if self.min_act_frac > 0.0:
+            rem_layers = max(n - l, 1)
+            surplus_rem = max(self.remaining - rem_layers * self._reserve_unit, 0.0)
+            surplus_tot = max(self.budget - n * self._reserve_unit, 0.0)
+            if surplus_tot > 0:
+                pace = min((surplus_rem / rem_layers) / max(surplus_tot / n, 1.0), 5.0)
+            else:
+                pace = 0.0
+        else:
+            pace = min((self.remaining / max(n - l, 1)) / max(self.budget / n, 1.0), 5.0)
         return np.array(
             [
                 l / max(n - 1, 1),
-                min((self.remaining / max(n - l, 1)) / max(self.budget / n, 1.0), 5.0),
+                pace,
                 math.log1p(max(float(self.w_sal[l]), 0.0)),
                 math.log1p(max(float(self.a_sal[l]), 0.0)),
                 prev.weight_frac / max(WEIGHT_FRAC_GRID),
@@ -95,19 +124,26 @@ class AllocationEnv(gym.Env):
             dtype=np.float32,
         )
 
+    def _available_budget(self) -> float:
+        return self.remaining - max(self.spec.n_layers - 1 - self.layer, 0) * self._reserve_unit
+
     def action_masks(self) -> np.ndarray:
-        return self._mode_mask & (self.costs <= self.remaining + 1e-6)
+        return self._mode_mask & (self.costs <= self._available_budget() + 1e-6)
 
     def _clip(self, idx: int) -> int:
-        if self._mode_mask[idx] and self.costs[idx] <= self.remaining + 1e-6:
+        avail = self._available_budget()
+        if self._mode_mask[idx] and self.costs[idx] <= avail + 1e-6:
             return idx
         w0, a0 = ACTIONS[idx]
         ok = [
             i
             for i, (w, a) in enumerate(ACTIONS)
-            if self._mode_mask[i] and w <= w0 and a <= a0 and self.costs[i] <= self.remaining + 1e-6
+            if self._mode_mask[i]
+            and w <= w0
+            and a <= max(a0, self.min_act_frac)
+            and self.costs[i] <= avail + 1e-6
         ]
-        return max(ok, key=lambda i: self.costs[i])  # (0, 0) costs 0 and is always in-mode
+        return max(ok, key=lambda i: self.costs[i])  # (0, min_act_frac) is always in-mode
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
@@ -126,5 +162,5 @@ class AllocationEnv(gym.Env):
         res = self.ev.evaluate(cfg, split="val_subset")
         if self.on_eval is not None:
             self.on_eval(cfg, res)
-        r = reward_fn(res, self.ref_ppl, self.ref_latency, self.latency_weight)
+        r = self.reward_scale * reward_fn(res, self.ref_ppl, self.ref_latency, self.latency_weight)
         return self._obs(), r, True, False, {"cfg": cfg, "result": res, "n_clipped": self.n_clipped}

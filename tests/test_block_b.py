@@ -9,12 +9,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rlmpq.baselines.search import random_search, static_saliency
+from rlmpq.baselines.search import random_search, random_valid, static_saliency
 from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from rlmpq.evaluator import EvalResult, SalienceStats, StubEvaluator
 from rlmpq.memory import budget_bytes, exception_bytes, is_feasible
 from rlmpq.results import load_results
-from rlmpq.rl.controller import CachedEvaluator, SearchController
+from rlmpq.rl.controller import CachedEvaluator, SearchController, build_record
 from rlmpq.rl.env import ACTIONS, AllocationEnv, reward_fn
 from rlmpq.rl.train_ppo import ppo_hyperparams, train
 
@@ -575,3 +575,171 @@ def test_run_search_avoids_val_selection_bias_and_guards_test_before_eval(tmp_pa
             final_split="test",
         )
     assert splits_seen == []
+
+
+def test_allocation_env_min_act_frac_floor_and_validation():
+    env = AllocationEnv(StubEvaluator(), 0.05, ref_ppl=20.0, min_act_frac=0.005)
+    env.reset(seed=0)
+    done = False
+    while not done:
+        mask = env.action_masks()
+        valid = np.flatnonzero(mask)
+        assert len(valid) > 0
+        assert all(ACTIONS[i][1] >= 0.005 for i in valid)
+        assert not any(mask[i] for i, (_, a) in enumerate(ACTIONS) if a < 0.005)
+        greedy_idx = int(valid[np.argmax(env.costs[valid])])
+        _, _, done, _, info = env.step(greedy_idx)
+
+    cfg = info["cfg"]
+    assert len(cfg.allocs) == env.spec.n_layers
+    assert is_feasible(cfg)
+    assert sum(a.act_frac == 0.0 for a in cfg.allocs) == 0
+    assert all(a.act_frac >= 0.005 for a in cfg.allocs)
+
+    with pytest.raises(ValueError):
+        AllocationEnv(StubEvaluator(), 0.05, mode="weight_only", ref_ppl=20.0, min_act_frac=0.005)
+
+    for bad_min_act in (-0.01, 0.003, 0.04):
+        with pytest.raises(ValueError):
+            AllocationEnv(StubEvaluator(), 0.05, ref_ppl=20.0, min_act_frac=bad_min_act)
+
+
+def test_random_valid_min_act_frac_floor():
+    rng = np.random.default_rng(123)
+    for _ in range(50):
+        cfg = random_valid(0.05, rng, min_act_frac=0.005)
+        assert is_feasible(cfg)
+        assert len(cfg.allocs) == TINYLLAMA.n_layers
+        assert all(a.act_frac >= 0.005 for a in cfg.allocs)
+
+
+def test_train_ppo_min_act_frac_checkpoint_and_hyperparams(tmp_path: Path):
+    hp = ppo_hyperparams(100)
+    assert hp["n_steps"] == 44 and hp["batch_size"] == 22
+
+    ckpt_dir = tmp_path / "ckpt_ma"
+    ev = StubEvaluator()
+    best_cfg, _, trials = train(
+        ev,
+        0.05,
+        episodes=2,
+        seed=0,
+        checkpoint_dir=ckpt_dir,
+        checkpoint_every=2,
+        min_act_frac=0.005,
+        ppo_cls=_FakePPO,
+        masker_cls=_FakeMasker,
+    )
+    assert (ckpt_dir / "ppo_stub_joint_b5_ma50_s0.zip").exists()
+    assert (ckpt_dir / "ppo_stub_joint_b5_ma50_s0_state.json").exists()
+    assert is_feasible(best_cfg)
+    assert all(all(a.act_frac >= 0.005 for a in cfg.allocs) for cfg, _ in trials)
+
+
+def test_run_b6_colab_find_completed_filters_by_min_act_frac(tmp_path: Path):
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import run_b6_colab
+    import run_search
+
+    ev = StubEvaluator()
+    with pytest.raises(ValueError, match="rl_weight_only requires min_act_frac=0.0"):
+        run_search.run_search(ev, "rl_weight_only", 0.05, min_act_frac=0.005)
+
+    runs_path = tmp_path / "runs.jsonl"
+    final_path = tmp_path / "final_random.jsonl"
+
+    out_unconstrained = run_search.run_search(
+        ev,
+        "random",
+        0.05,
+        n=4,
+        seed=0,
+        min_act_frac=0.0,
+        runs_path=runs_path,
+        final_out=final_path,
+        final_split="val",
+    )
+    assert out_unconstrained.final_rec.config["meta"]["min_act_frac"] == 0.0
+
+    # Unconstrained row (0.0) must not satisfy Option B (0.005).
+    assert (
+        run_b6_colab._find_completed(
+            final_path,
+            ev,
+            "random",
+            0.05,
+            0,
+            "val",
+            episodes=100,
+            max_unique_evals=None,
+            min_act_frac=0.005,
+        )
+        is None
+    )
+    assert (
+        run_b6_colab._find_completed(
+            final_path,
+            ev,
+            "random",
+            0.05,
+            0,
+            "val",
+            episodes=100,
+            max_unique_evals=None,
+            min_act_frac=0.0,
+        )
+        is not None
+    )
+
+    out_opt_b = run_search.run_search(
+        ev,
+        "random",
+        0.05,
+        n=4,
+        seed=0,
+        min_act_frac=0.005,
+        runs_path=runs_path,
+        final_out=final_path,
+        final_split="val",
+    )
+    assert out_opt_b.final_rec.config["meta"]["min_act_frac"] == 0.005
+    assert all(a.act_frac >= 0.005 for a in out_opt_b.controller.trials[0][0].allocs)
+
+    matched = run_b6_colab._find_completed(
+        final_path,
+        ev,
+        "random",
+        0.05,
+        0,
+        "val",
+        episodes=100,
+        max_unique_evals=None,
+        min_act_frac=0.005,
+    )
+    assert matched is not None
+    val_row, final_row = matched
+    assert val_row["config"]["meta"]["min_act_frac"] == 0.005
+    assert final_row["config"]["meta"]["min_act_frac"] == 0.005
+
+    with pytest.raises(ValueError, match="min_act_frac=0.0"):
+        run_search.run_search(ev, "static", 0.05, min_act_frac=0.005, runs_path=runs_path)
+
+    cache_path = tmp_path / "shared_cache.jsonl"
+    cfg_a = QuantConfig.uniform(0.05, act_frac=0.005)
+    cfg_a.meta = {"method": "random", "min_act_frac": 0.0}
+    CachedEvaluator(StubEvaluator(), cache_path=cache_path, method="random", seed=0).evaluate(
+        cfg_a, split="val_subset"
+    )
+    cfg_b = QuantConfig.uniform(0.05, act_frac=0.005)
+    cfg_b.meta = {"method": "random", "min_act_frac": 0.005}
+    ce2 = CachedEvaluator(StubEvaluator(), cache_path=cache_path, method="random", seed=0)
+    res_b = ce2.evaluate(cfg_b, split="val_subset")
+    assert ce2.cache_hits == 1 and "min_act_frac" not in res_b.extra
+    assert (
+        build_record("random", "stub", 0.05, 0, cfg_b, res_b, "val_subset").config["meta"]["min_act_frac"]
+        == 0.005
+    )

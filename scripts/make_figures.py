@@ -521,11 +521,19 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         rgain = (none["ppl"] - rmean) / none["ppl"]
         claim += "; random ones add nothing" if rgain <= 0 else f"; random ones add {rgain:.1%}"
     headline = f"At {pct(F3_BUDGET)} ({REF_TOKENS} tok), {claim}"
+    search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
+    floors = sorted(
+        {
+            f
+            for r in search_rows_all
+            if (f := float((r["config"].get("meta") or {}).get("min_act_frac", 0.0))) > 0.0
+        }
+    )
+    floor_note = f" Search floor: a >= {', '.join(pct(f) for f in floors)}." if floors else ""
     foot = (
         "Uniform: same fractions in all 22 blocks. Picked on val_subset (⊂ val, not held out). Random: "
-        f"weight channels drawn per linear, {len(randoms)} seeds, mean ± sd. {note}"
+        f"weight channels drawn per linear, {len(randoms)} seeds, mean ± sd.{floor_note} {note}"
     )
-    search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
     rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, *_ in lines]
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
 
