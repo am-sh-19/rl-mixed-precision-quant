@@ -111,24 +111,9 @@ class StubEvaluator:
         )
 
 
-class TorchEvaluator:
-    """Real evaluator. Owner: A (task A5). Loads TinyLlama once, applies cfg, runs ppl.
-
-    Must cache the FP16 model and calibration stats, and re-quantize from the FP16
-    weights for every cfg (never quantize an already-quantized model).
-    """
-
-    name = "torch"
-
-    def __init__(self, device: str = "cuda", salience_path: str | None = None):
-        raise NotImplementedError("A5: wire quant.apply_config + eval.perplexity here")
-
-    def salience(self) -> SalienceStats:
-        raise NotImplementedError
-
-    def evaluate(self, cfg: QuantConfig, split: str = "val_subset") -> EvalResult:
-        raise NotImplementedError
-
-
 def get_evaluator(name: str, **kw) -> Evaluator:
-    return {"stub": StubEvaluator, "torch": TorchEvaluator}[name](**kw)
+    if name == "torch":  # rlmpq.eval.torch_evaluator.TorchEvaluator (A5); imports torch, so only on demand
+        from .eval.torch_evaluator import TorchEvaluator
+
+        return TorchEvaluator(**kw)
+    return {"stub": StubEvaluator}[name](**kw)

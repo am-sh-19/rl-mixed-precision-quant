@@ -25,7 +25,7 @@ uv venv && uv pip install -e ".[dev]"           # core + tests, no torch
 .venv/bin/python scripts/make_figures.py --allow-stub   # watermarked STUB
 ```
 
-For model work (Colab Pro or a Mac with MPS): `uv pip install -e ".[model,rl,dev]"`, then pass `--evaluator torch` once A5 lands.
+For model work (Colab Pro or a Mac with MPS): `uv pip install -e ".[model,rl,dev]"`, then pass `--evaluator torch` (e.g. `python scripts/run_search.py --method static --budget 0.05 --evaluator torch`; `python scripts/check_torch_evaluator.py` first checks its build path in-session and, on the rows' GPU type, the committed rows). Quantized perplexity depends on the GPU type and batch size: compare only rows scored in one environment; every row records its GPU and batch size.
 
 ### Reproduce the FP16 baseline (A1)
 

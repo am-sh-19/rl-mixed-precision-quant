@@ -12,6 +12,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from rlmpq.eval.provenance import assert_one_environment
 from rlmpq.results import load_results
 
 INK, BODY, MUTED, GRID = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E6E6E3"
@@ -104,10 +105,20 @@ def main():
     p.add_argument("--results", default="results/runs.jsonl")
     p.add_argument("--out", default="poster/figures")
     p.add_argument("--allow-stub", action="store_true")
+    p.add_argument(
+        "--allow-mixed-env",
+        action="store_true",
+        help="plot quantized rows scored on different GPU types or batch sizes (their perplexities differ)",
+    )
     a = p.parse_args()
     rows = load_results(a.results, allow_stub=a.allow_stub)
     if not rows:
         raise SystemExit("no results (stub rows are ignored unless --allow-stub)")
+    if not a.allow_mixed_env:
+        try:
+            assert_one_environment(rows)
+        except ValueError as e:
+            raise SystemExit(f"{e}. Re-run them in one session, or pass --allow-mixed-env and say so.") from e
     Path(a.out).mkdir(parents=True, exist_ok=True)
     stub = any(r["evaluator"] == "stub" for r in rows)
     suffix = "_STUB" if stub else ""

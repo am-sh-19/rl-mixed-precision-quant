@@ -14,6 +14,8 @@ from rlmpq.results import RunRecord, log_result
 
 
 def rec(method, ev, budget, seed, cfg, res, split, **kw):
+    config = cfg.to_dict()
+    config["meta"] = {**config["meta"], **res.extra}  # evaluator provenance: token and calibration hashes
     return RunRecord(
         method=method,
         evaluator=ev.name,
@@ -24,7 +26,7 @@ def rec(method, ev, budget, seed, cfg, res, split, **kw):
         exception_bytes=res.exception_bytes,
         latency_ms=res.latency_ms,
         peak_mem_bytes=res.peak_mem_bytes,
-        config=cfg.to_dict(),
+        config=config,
         **kw,
     )
 
@@ -34,6 +36,7 @@ def main():
     p.add_argument("--method", choices=["uniform_w4a4", "static", "random", "rl_joint"], required=True)
     p.add_argument("--budget", type=float, default=0.05)
     p.add_argument("--evaluator", default="stub", choices=["stub", "torch"])
+    p.add_argument("--device", default="cuda", help="torch evaluator only")
     p.add_argument("--n", type=int, default=64, help="configs to evaluate (random)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="results/runs.jsonl")
@@ -45,7 +48,7 @@ def main():
     )
     a = p.parse_args()
 
-    ev = get_evaluator(a.evaluator)
+    ev = get_evaluator(a.evaluator, **({"device": a.device} if a.evaluator == "torch" else {}))
     t0 = time.time()
     if a.method == "uniform_w4a4":
         cfg, trials = QuantConfig.uniform(a.budget), []
