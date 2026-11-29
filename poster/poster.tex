@@ -1,10 +1,12 @@
 % Poster for MIT 6.5940 final project. Owner: C. Build: tectonic poster.tex
-% Orange [BRACKETED] text is a placeholder. Nothing ships with one left in.
+% Orange boxes (\ph, \phfig) are placeholders. Nothing ships with one left in.
+% Numbers come only from numbers.tex (scripts/poster_numbers.py); never type a result here.
 \documentclass[final]{beamer}
-\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.5]{beamerposter} % 48 x 36 in
+\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.35]{beamerposter} % 48 x 36 in
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{booktabs}
+\usepackage{array}
 \usepackage{graphicx}
 \usepackage{tikz}
 
@@ -25,15 +27,20 @@
 \newcommand{\headline}[1]{{\color{ink}\large\bfseries #1}\par\vspace{0.3em}}
 \newcommand{\ph}[1]{\colorbox{tint}{\color{accent}\bfseries [#1]}}
 \newcommand{\phfig}[2]{\colorbox{panel}{\parbox[c][#2][c]{0.96\linewidth}{\centering\color{accent}\bfseries [#1]}}}
+\newcommand{\ours}[1]{{\color{accent}\bfseries #1}}
+
+\input{numbers}
 
 \begin{document}
 \begin{frame}[t]
 
 % ---------------- Title band ----------------
+% Working title: the most novel committed finding (A3 joint grid, uniform cells, diagnostics).
+% Replace with the RL result if B6 beats the best uniform split by more than 1% over >= 3 seeds.
 \begin{columns}[T]
 \begin{column}{0.97\paperwidth}
-{\color{ink}\fontsize{88}{100}\selectfont\bfseries RL-Guided Mixed-Precision Quantization}\par\vspace{0.4em}
-{\color{body}\huge Spending a fixed FP16 budget on the weights and activations that W4A4 breaks}\par\vspace{0.5em}
+{\color{ink}\fontsize{70}{82}\selectfont\bfseries The best split of a small FP16 budget between weights and activations depends on context length}\par\vspace{0.4em}
+{\color{body}\huge RL allocation of FP16 weight channels and per-token activation outliers, TinyLlama 1.1B at W4A4}\par\vspace{0.5em}
 {\color{muted}\Large Steph Xu \quad Amar Shah \quad Taylor Pearlman \qquad MIT 6.5940, Fall 2026}
 \end{column}
 \end{columns}
@@ -42,123 +49,152 @@
 
 \begin{columns}[T]
 
-% ---------------- Column 1: motivation and question ----------------
+% ---------------- Column 1: motivation and novelty ----------------
 \begin{column}{0.30\paperwidth}
-\hd{Motivation}
-\headline{4-bit quantization cuts memory nearly 4x, and a few values carry most of the damage.}
-% Committed WikiText-2 val rows (Tesla T4, batch 8): FP16 run_id=d9ca6d99 (10.2214), W4A4 run_id=e21e2183 (205.4044)
-Rounding every weight and activation to 4 bits (W4A4) shrinks TinyLlama's linear layers from 1.80 GiB to 491 MiB. WikiText-2 val perplexity rises from 10.22 to 205.4 (20.1$\times$). Prior work keeps a small set of salient weight channels [3] or activation outliers [1,2] in FP16 to recover accuracy.
+\hd{1\quad Motivation}
+\headline{W4A4 cuts linear-layer memory about 4x, but perplexity collapses, and activations are the cause.}
+TinyLlama's linear layers shrink from \nFpLinearGB{} GB to \nWFourLinearGB{} GB at W4A4. WikiText-2 validation perplexity: FP16 \nFpValPpl, W4A16 \nWFourASixteenValPpl, W16A4 \nWSixteenAFourValPpl, W4A4 \nWFourAFourValPpl. Keeping a few values in higher precision [1,6,7], or rescaling [3], smoothing [2] or rotating [8] them, recovers most of the loss.
 
-\headline{Where to spend a small FP16 budget is a combinatorial choice.}
-22 decoder blocks with 25 (weight, activation) settings each gives $25^{22}$ allocations. Allocations interact across layers, so per-layer greedy rules can miss good joint allocations.
+\headline{So: where should a small FP16 budget go?}
+A budget of 5\% of W4A4 weight memory (\nBudgetFiveMiB{} MiB; also 10\%) can buy FP16 weight channels, FP16 activation outliers, or both, in each of 22 decoder blocks: $25^{22}$ allocations that interact across layers.
 
-\hd{Research question}
-{\color{ink}\large Under a fixed FP16 exception budget, does a joint RL allocation of salient weight channels and activation outliers give lower perplexity than static-saliency and random allocations at the same memory cost?}
+\hd{2\quad Research question}
+{\color{ink}\large Under a fixed FP16 budget, does an RL policy that splits it between salient weight channels and per-token activation outliers, block by block, beat the best uniform, static-saliency and random allocations at the same memory?}
+
+\hd{3\quad What is new}
+\vspace{0.2em}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.70\linewidth}@{}}
+\toprule
+Work & What is kept precise or chosen, and how \\
+\midrule
+HAQ [4] & weight and activation bit widths per layer, by RL under a hardware budget \\
+AMC [5] & pruning ratio per layer, by RL \\
+AWQ [3], SpQR [7] & salient weights, by rescaling or sparse FP16; calibrated rule \\
+LLM.int8() [1] & outlier activation dimensions and their weights in FP16; runtime threshold \\
+Atom [6] & outlier channels in INT8; calibrated reorder \\
+SmoothQuant [2], QuaRot [8], QServe [9] & outliers removed by smoothing or rotation \\
+\ours{This work} & \ours{FP16 weight channels and per-token activation outliers from one budget, split per block by RL} \\
+\bottomrule
+\end{tabular}
 
 \vspace{0.6em}
-We report the quality, memory and speed trade-off. We do not claim a new state-of-the-art quantizer.
-
-\hd{Two FP16 exception paths}
-\includegraphics[width=0.96\linewidth]{figures/fig_exception_paths.pdf}
-
 \begin{itemize}
-\item \textbf{Weight path (static):} the top \texttt{weight\_frac} input channels by calibration salience are stored and multiplied in FP16.
-\item \textbf{Activation path (dynamic):} per token, the top \texttt{act\_frac} activations are routed through an FP16 residual instead of rounded to 4 bits.
+\item \textbf{The formulation.} HAQ trades bit widths between weights and activations. We trade two kinds of FP16 exception that are charged differently: a weight channel is a fixed cost; an activation outlier is runtime memory per token (charged here for one \nCtxTokens-token sequence).
+\item \textbf{A consequence nobody has measured.} Because only one of the two costs grows with context, the best split moves with it: at \nCtxTokens{} tokens the best uniform split protects both; from \nCtxTwoTokens{} tokens it protects activations only (column 3).
 \end{itemize}
-\end{column}
-
-% ---------------- Column 2: method and experimental design ----------------
-\begin{column}{0.30\paperwidth}
-\hd{RL allocation}
-\includegraphics[width=0.96\linewidth]{figures/fig_rl_loop.pdf}
-
-\begin{itemize}
-\item \textbf{State:} block index, remaining budget pace, weight and activation salience, previous action, remaining budget.
-\item \textbf{Action:} one of 5 $\times$ 5 pairs, weight\_frac and act\_frac $\in \{0, 0.5, 1, 2, 4\}\%$. Infeasible actions are masked.
-\item \textbf{Reward:} $\log \mathrm{PPL}_{\mathrm{W4A4}} - \log \mathrm{PPL}$ on a fixed WikiText-2 validation subset ($\lambda = 0$; fake-quant latency is not a deployment metric).
-\item \textbf{Policy:} MaskablePPO (sb3-contrib). A deterministic controller handles calibration, caching, retries and promotion, but never chooses the allocation.
-\end{itemize}
-
-\hd{Experimental design}
-\headline{Every method gets the same data, budget and evaluator.}
-\begin{tabular}{@{}ll@{}}
-\toprule
-Model & TinyLlama 1.1B, 22 blocks \\
-Quantization & W4 per-group (128), A4 per-token \\
-Budgets & 5\% / 10\% W4A4 (24.5 / 49.1 MiB; 512 tok/lin.) \\
-Calibration & 128 $\times$ 512-token C4 sequences \\
-RL reward & WikiText-2 validation subset \\
-Final selection & Full WikiText-2 validation \\
-Reported & WikiText-2 val (early) / test (final), HellaSwag \\
-\bottomrule
-\end{tabular}
-
-\vspace{0.8em}
-\begin{tabular}{@{}ll@{}}
-\toprule
-Method & Role \\
-\midrule
-FP16 & upper bound \\
-Uniform W4A4 & no exceptions \\
-Static saliency & greedy, $s\,\Delta\log(1{+}f/0.005)/\Delta\mathrm{B}$ \\
-Random valid & same number of evaluations as RL \\
-RL, weights only & ablation \\
-RL, activations only & ablation \\
-\textbf{Joint RL} & \textbf{proposed} \\
-\bottomrule
-\end{tabular}
-
-\vspace{0.8em}
-\textbf{Metrics:} perplexity, HellaSwag accuracy, exception and peak memory, fixed-prompt latency, tokens/s, configs evaluated, search wall-clock.
-\end{column}
-
-% ---------------- Column 3: early results and next steps ----------------
-\begin{column}{0.30\paperwidth}
-\hd{Early results}
-\headline{Paced 5\% RL (11.77) beats static (11.98), ties random (11.78), and trails uniform joint (11.58).}
-{\centering\includegraphics[width=0.68\linewidth]{figures/f3_methods_5pct.pdf}\par}
-
-\vspace{0.3em}
-\begin{tabular}{@{}lrr@{}}
-\toprule
-Method & val PPL & MiB \\
-\midrule
-% All rows Tesla T4, batch 8, 1 C4 calibration draw (b39c7c73...):
-% FP16 d9ca6d99; W4A4 e21e2183; Uniform joint 46cde15f; Static 6f3d7cf5;
-% Option B (a >= 0.5% floor, 3 seeds, 100 evals each):
-% Random: ca17bf13 (11.744), da310c2b (11.819), 191a08f1 (11.791) -> 11.78 +/- 0.04
-% Joint RL: 372b1cc3 (11.755), fe75461d (11.768), ef2cdf6b (11.799) -> 11.77 +/- 0.02
-FP16 & 10.22 & n/a \\
-Uniform W4A4 & 205.4 & 0 \\
-Uniform joint (0.5\% w, 1\% a) & 11.58 & 20.4 \\
-Static saliency, 5\% & 11.98 & 24.4 \\
-Random valid, 5\% (3 seeds) & 11.78 $\pm$ 0.04 & 24.5 \\
-Joint RL, 5\% (3 seeds, 100 eps) & 11.77 $\pm$ 0.02 & 24.4 \\
-\bottomrule
-\end{tabular}
-
-\vspace{0.2em}
-{\color{muted}\small Fake-quant reference (T4, bs 8, 1 C4 draw); latency not deployment. Random/RL: 3 seeds, 100 configs, $a \ge 0.5\%$ floor.}
-
-\hd{Next steps (to Dec 13)}
-\begin{itemize}
-\item 10\% budget, weight-only and activation-only RL ablations (3 seeds each).
-\item Held-out WikiText-2 test and HellaSwag for FP16, W4A4, static and joint RL.
-\item Search cost: PPL vs configs evaluated, RL vs matched random.
-\end{itemize}
-
-\hd{Risks}
-RL instability (static and random remain complete baselines); limited Colab time (fewer seeds, same held-out test); no speedup from a reference implementation (we report memory and accuracy, and latency honestly).
 
 \hd{References}
 {\small
 [1] Dettmers et al. LLM.int8(). NeurIPS 2022. \quad
 [2] Xiao et al. SmoothQuant. ICML 2023. \quad
 [3] Lin et al. AWQ. MLSys 2024. \quad
-[4] He et al. AMC. ECCV 2018. \quad
-[5] Zhang et al. TinyLlama. 2024.\par}
+[4] Wang et al. HAQ. CVPR 2019. \quad
+[5] He et al. AMC. ECCV 2018. \quad
+[6] Zhao et al. Atom. MLSys 2024. \quad
+[7] Dettmers et al. SpQR. ICLR 2024. \quad
+[8] Ashkboos et al. QuaRot. NeurIPS 2024. \quad
+[9] Lin et al. QServe. MLSys 2025. \quad
+[10] Zhang et al. TinyLlama. 2024.\par}
 \vspace{0.4em}
 {\color{muted}\small Code: github.com/am-sh-19/rl-mixed-precision-quant}
+\end{column}
+
+% ---------------- Column 2: method and evaluation design ----------------
+\begin{column}{0.30\paperwidth}
+\hd{4\quad Method: two FP16 paths in every linear layer}
+\phfig{FIGURE (C5): one linear layer. 4-bit main path; FP16 weight-channel path; FP16 per-token activation-outlier path}{9cm}
+
+\begin{itemize}
+\item \textbf{Weight path (fixed):} the top \texttt{weight\_frac} input channels by calibration salience ($\mathrm{mean}|x| \cdot \|W_{:,c}\|$, AWQ-style) are stored and multiplied in FP16.
+\item \textbf{Activation path (per token):} the top \texttt{act\_frac} activations of each token by magnitude are kept exact and left out of that token's 4-bit scale.
+\end{itemize}
+
+\hd{5\quad Method: RL allocation}
+\phfig{FIGURE (C5): policy visits blocks 1..22, picks (weight\_frac, act\_frac), budget shrinks; reward after block 22}{8cm}
+
+\begin{itemize}
+\item \textbf{State:} block index, weight and activation salience, previous action, remaining budget.
+\item \textbf{Action:} \texttt{weight\_frac}, \texttt{act\_frac} $\in \{0, 0.5, 1, 2, 4\}\%$, 25 pairs; pairs over budget are masked.
+\item \textbf{Reward:} $\log \mathrm{PPL}_{\mathrm{W4A4}} - \log \mathrm{PPL}$ on a fixed WikiText-2 validation subset, minus \ph{$\lambda$} $\times$ latency increase (measured on simulated quantization).
+\item \textbf{Policy:} PPO with action masking. Calibration, caching and retries are fixed code; only the policy chooses the allocation.
+\end{itemize}
+
+\hd{6\quad How we test fairly}
+\headline{Every method gets the same data, budget, accounting and number of evaluations.}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.74\linewidth}@{}}
+\toprule
+Calibration & 128 $\times$ 512-token C4 sequences, all methods \\
+Search signal & WikiText-2 validation subset (64 windows) \\
+Selection & full WikiText-2 validation \\
+Reported & WikiText-2 test, scored once per selected config; HellaSwag \\
+Budgets & 5\% and 10\% of W4A4 weight memory \\
+Accounting & weight channel: FP16 column + index, once. Activation outlier: FP16 value + index per token, one 512-token sequence, per linear (shared q/k/v and gate/up inputs counted separately) \\
+Baselines & FP16; uniform W4A4; best uniform split; static saliency; random (same eval count as RL); RL weights-only; RL activations-only \\
+Bar for RL & beat the best uniform split by more than 1\%, over at least 3 seeds, references re-scored in the same session \\
+\bottomrule
+\end{tabular}
+\end{column}
+
+% ---------------- Column 3: results and what they mean ----------------
+\begin{column}{0.30\paperwidth}
+\hd{7\quad Results so far (uniform allocations)}
+\headline{0.5\% of activations recovers far more than 0.5\% of weights, for fewer bytes.}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+W4A4, validation subset & Perplexity & FP16 MiB \\
+\midrule
+FP16 reference & \nFpSubPpl & -- \\
+No protection & \nNoneSubPpl & 0 \\
+0.5\% weight channels & \nWeightHalfSubPpl & \nWeightHalfMiB \\
+0.5\% activations per token & \nActHalfSubPpl & \nActHalfMiB \\
+Both & \nBothHalfSubPpl & \nBothHalfMiB \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\headline{The activation path works only if outliers are chosen per token, kept exact and removed from the scale.}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+W4A4 + 0.5\% activations, full validation & Perplexity & FP16 MiB \\
+\midrule
+Per token, exact, out of scale & \nTopkHalfValPpl & \nTopkHalfMiB \\
+Exact only (still in the scale) & \nExactOnlyHalfValPpl & \nTopkHalfMiB \\
+Out of scale only (still rounded) & \nScaleOnlyHalfValPpl & \nTopkHalfMiB \\
+Same channels every token (calibrated) & \nStaticHalfValPpl & \nStaticHalfMiB$^*$ \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\headline{The best split within the 5\% budget changes with context length.}
+\begin{tabular}{@{}r@{\hspace{1.2em}}lrr@{}}
+\toprule
+Tokens & Best split: weights / activations & Val PPL & FP16 MiB \\
+\midrule
+\nCtxTokens & \nCtxW\% / \nCtxA\% & \nCtxPpl & \nCtxMiB \\
+\nCtxTwoTokens & \nCtxTwoW\% / \nCtxTwoA\% & \nCtxTwoPpl & \nCtxTwoMiB \\
+\nCtxFourTokens & \nCtxFourW\% / \nCtxFourA\% & \nCtxFourPpl & \nCtxFourMiB \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\phfig{FIGURE (C4): RL vs best uniform, static and random at 5\% budget, dot plot, FP16 and W4A4 reference lines}{9cm}
+
+\vspace{0.4em}
+{\color{muted}\small Simulated (fake) quantization. Tables: 1 deterministic run each, one Tesla T4, batch size 8 (as for every comparison); rows from several sessions that match exactly when re-run. Cells chosen on validation: diagnostics, not test results. Batch size 8 $\to$ 1 moves unprotected W4A4 by \nBatchShiftPct\%, protected configs by \nBatchShiftActPct\%. $^*$Values per token, indices once; outside our budget model. RL: \ph{N} seeds.}
+
+\hd{8\quad What it means}
+\begin{itemize}
+\item \ph{RL result from B6} vs best uniform, static and random at 5\% and 10\%: a gain over 1\%, or a clear null.
+\item Weights and activations only compete for the budget at short context; beyond that, per-token activation protection takes it all.
+\end{itemize}
+
+\hd{Next steps (to Dec 13)}
+\begin{itemize}
+\item 10\% budget, \ph{N} RL seeds, weights-only and activations-only RL ablations.
+\item An external W4A4 reference (SmoothQuant or QuaRot) at the same accounting.
+\item HellaSwag for FP16, W4A4, best uniform and final RL; search cost of RL vs random.
+\end{itemize}
+
 \end{column}
 
 \end{columns}

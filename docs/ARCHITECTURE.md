@@ -31,6 +31,7 @@ flowchart LR
         HS["eval/hellaswag.py"] --> LOG
         SYS["eval/systems.py<br/>latency, tokens/s, peak mem"] --> LOG
         FIG --> POSTER["poster/poster.tex -> PDF"]
+        NUM["scripts/poster_numbers.py<br/>-> poster/numbers.tex"] --> POSTER
     end
 
     TE -. implements .-> EVP
@@ -77,6 +78,7 @@ flowchart LR
 | `scripts/act_path_table.py` | A | Prints the A4 rows with perplexity, bytes at `REF_TOKENS` and longer contexts, budget fit and run_ids (torch-free); every quoted A4 number comes from it | A4 |
 | `scripts/run_joint_grid.py` | A | A3 joint grid: uniform `(weight_frac, act_frac)` over `WEIGHT_FRAC_GRID` x `ACT_FRAC_GRID` through `TorchEvaluator` (A6 scores, top-k activations), plus weight fractions 0.0102-0.0108 at `act_frac` 0.01 as a noise floor; `--controls` scores weight-norm and seeded random channel selection at the two best cells; rows in `results/final_joint_grid.jsonl` carry the evaluator's environment and the resume key includes it; `--table` prints one block per environment: the grid, the weight trend per activation column, the budget fit re-costed at other contexts and with shared inputs, the controls, and a cross-check against the earlier sweeps' rows (torch-free); diagnostics only | A3 done: 103 rows (T4) in `results/final_joint_grid.jsonl`, 8 batch-size rows in `results/final_env_sensitivity.jsonl`; L4 rows for the GPU-type effect still to run |
 | `scripts/make_figures.py` | C | Poster figures F1-F4: the joint grid only from `results/final_joint_grid.jsonl` (the table's source; the one environment + calibration-draw block with all cells on both splits, `--env` to choose), reference rows from `final_fp16` / `final_uniform_*` in the same environment, the random-channel control at F3's joint cell, and final `static`/`random`/`rl_*` rows from committed `results/final_<method>.jsonl` at the first budget (never `runs.jsonl`); latest row per configuration, cells chosen on val_subset and shown on val; prints every plotted number with its run_id; refuses stub rows unless `--allow-stub`, and quantized rows from more than one (GPU type, batch size, torch version) or with no GPU recorded unless `--allow-mixed-env` | C4 done |
+| `scripts/poster_numbers.py` | C | Writes `poster/numbers.tex`: every number on the poster as a LaTeX macro computed from named run_ids in `results/final_*.jsonl`, memory sizes from `memory.py`, and the best uniform A3 grid cell within the 5% budget at 512, 1024 and 2048 tokens; refuses stub rows and unknown run_ids; `--check` fails when the file is stale | C1 |
 
 ## Data splits
 
