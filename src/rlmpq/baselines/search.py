@@ -61,18 +61,28 @@ def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
     return QuantConfig(budget_frac, allocs, meta={"method": "static"})
 
 
-def random_valid(budget_frac: float, rng: np.random.Generator) -> QuantConfig:
+def random_valid(budget_frac: float, rng: np.random.Generator, min_act_frac: float = 0.0) -> QuantConfig:
     """Visit layers in random order; each picks uniformly among actions it can still afford."""
+    if min_act_frac not in ACT_FRAC_GRID:
+        raise ValueError(f"min_act_frac must be in {ACT_FRAC_GRID}, got {min_act_frac!r}")
     spec = QuantConfig.uniform(budget_frac).model
     remaining = budget_bytes(spec, budget_frac)
+    reserve_unit = _cost(spec, 0.0, min_act_frac) if min_act_frac > 0.0 else 0.0
+    if reserve_unit * spec.n_layers > remaining + 1e-6:
+        raise ValueError("budget too small to reserve min_act_frac across all layers")
     costs = np.array([_cost(spec, w, a) for w, a in ACTIONS])
+    allowed = np.array([a >= min_act_frac for _, a in ACTIONS], dtype=bool)
     allocs: list[LayerAlloc] = [LayerAlloc()] * spec.n_layers
-    for l in rng.permutation(spec.n_layers):
-        ok = np.flatnonzero(costs <= remaining + 1e-6)
+    for step_idx, l in enumerate(rng.permutation(spec.n_layers)):
+        avail = remaining - (spec.n_layers - 1 - step_idx) * reserve_unit
+        ok = np.flatnonzero(allowed & (costs <= avail + 1e-6))
         i = int(rng.choice(ok))
         allocs[l] = LayerAlloc(*ACTIONS[i])
         remaining -= costs[i]
-    return QuantConfig(budget_frac, allocs, meta={"method": "random"})
+    meta: dict = {"method": "random"}
+    if min_act_frac > 0.0:
+        meta["min_act_frac"] = float(min_act_frac)
+    return QuantConfig(budget_frac, allocs, meta=meta)
 
 
 def random_search(
@@ -82,6 +92,7 @@ def random_search(
     seed: int = 0,
     on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
     unique: bool = True,
+    min_act_frac: float = 0.0,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
     """Evaluate n random valid configs on val_subset; return (best_cfg, best_result, all)."""
     if n < 1:
@@ -93,7 +104,7 @@ def random_search(
     for _ in range(max_attempts):
         if len(trials) >= n:
             break
-        cfg = random_valid(budget_frac, rng)
+        cfg = random_valid(budget_frac, rng, min_act_frac=min_act_frac)
         if unique:
             k = cfg.key()
             if k in seen:

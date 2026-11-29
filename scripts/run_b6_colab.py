@@ -93,6 +93,7 @@ def _find_completed(
     episodes: int,
     max_unique_evals: int | None,
     expected_n: int | None = None,
+    min_act_frac: float = 0.0,
 ) -> tuple[dict, dict] | None:
     """Return `(val_row, final_row)` if this run is already finished in `final_path`."""
     rows = load_results(final_path, allow_stub=(evaluator.name == "stub"))
@@ -104,6 +105,13 @@ def _find_completed(
         and r.get("seed") == seed
         and r.get("evaluator") == evaluator.name
     ]
+    if method in ("random", "rl_joint", "rl_act_only"):
+        matching = [
+            r
+            for r in matching
+            if float(((r.get("config") or {}).get("meta") or {}).get("min_act_frac", 0.0))
+            == float(min_act_frac)
+        ]
     if evaluator.name == "torch":
         expected_env = (evaluator.env.get("gpu"), evaluator.batch_size, evaluator.env.get("torch"))
         calib_sha = getattr(evaluator, "calibration_sha", None)
@@ -161,9 +169,11 @@ def _run_or_resume(
     final_split: str,
     force_test: bool,
     expected_n: int | None = None,
+    min_act_frac: float = 0.0,
 ) -> tuple[dict, dict, int]:
     """Run `method` via `run_search.run_search`, or return cached `(val_row, final_row, n_unique)`."""
     final_path = final_dir / f"final_{method}.jsonl"
+    method_min_act = 0.0 if method in ("static", "rl_weight_only") else float(min_act_frac)
     if not force_test:
         completed = _find_completed(
             final_path,
@@ -175,6 +185,7 @@ def _run_or_resume(
             episodes=episodes,
             max_unique_evals=max_unique_evals,
             expected_n=expected_n,
+            min_act_frac=method_min_act,
         )
         if completed is not None:
             val_row, final_row = completed
@@ -195,13 +206,14 @@ def _run_or_resume(
         episodes=episodes,
         max_unique_evals=max_unique_evals,
         top_k=top_k,
+        min_act_frac=method_min_act,
         runs_path=work_dir / "runs.jsonl",
         cache_path=work_dir / "eval_cache.jsonl",
         final_out=final_path,
         final_split=final_split,
         checkpoint_dir=work_dir / "checkpoints",
         force_test=force_test,
-        notes=f"b6_colab budget={budget}",
+        notes=f"b6_colab budget={budget} min_act_frac={method_min_act}",
     )
     final_row = asdict(outcome.final_rec)
     val_row = asdict(outcome.val_rec) if outcome.val_rec is not None else final_row
@@ -222,8 +234,8 @@ def print_dry_run(args: argparse.Namespace) -> None:
     final_split = "test" if args.include_test else "val"
     print(
         f"Dry run: evaluator={args.evaluator} budget={args.budget} episodes={args.episodes} "
-        f"seeds={args.seeds} top_k={args.top_k} batch_size={args.batch_size} device={args.device} "
-        f"final_split={final_split}"
+        f"seeds={args.seeds} top_k={args.top_k} min_act_frac={args.min_act_frac} "
+        f"batch_size={args.batch_size} device={args.device} final_split={final_split}"
     )
     print(f"  work_dir:       {work_dir}")
     print(f"  cache_path:     {work_dir / 'eval_cache.jsonl'}")
@@ -236,23 +248,24 @@ def print_dry_run(args: argparse.Namespace) -> None:
     else:
         steps.append("1. Preflight: skipped")
     steps.append(f"2. Init {args.evaluator} evaluator once + shared cache {work_dir / 'eval_cache.jsonl'}")
-    steps.append(f"3. Run static (seed=0) -> {final_dir / 'final_static.jsonl'}")
+    steps.append(f"3. Run static (seed=0, min_act_frac=0.0) -> {final_dir / 'final_static.jsonl'}")
     for seed in args.seeds:
         steps.append(
-            f"4. Run rl_joint (seed={seed}, episodes={args.episodes}, top_k={args.top_k}) "
-            f"-> {final_dir / 'final_rl_joint.jsonl'}"
+            f"4. Run rl_joint (seed={seed}, episodes={args.episodes}, top_k={args.top_k}, "
+            f"min_act_frac={args.min_act_frac}) -> {final_dir / 'final_rl_joint.jsonl'}"
         )
     for seed in args.seeds:
         steps.append(
-            f"5. Run random (seed={seed}, n=matched rl_joint unique evals, top_k={args.top_k}) "
-            f"-> {final_dir / 'final_random.jsonl'}"
+            f"5. Run random (seed={seed}, n=matched rl_joint unique evals, top_k={args.top_k}, "
+            f"min_act_frac={args.min_act_frac}) -> {final_dir / 'final_random.jsonl'}"
         )
     if args.ablations:
         for method in ("rl_weight_only", "rl_act_only"):
+            method_min_act = 0.0 if method == "rl_weight_only" else args.min_act_frac
             for seed in args.seeds:
                 steps.append(
-                    f"5b. Run {method} (seed={seed}, episodes={args.episodes}, top_k={args.top_k}) "
-                    f"-> {final_dir / f'final_{method}.jsonl'}"
+                    f"5b. Run {method} (seed={seed}, episodes={args.episodes}, top_k={args.top_k}, "
+                    f"min_act_frac={method_min_act}) -> {final_dir / f'final_{method}.jsonl'}"
                 )
     steps.append("6. Print summary table (method, seed, val ppl, MiB, n_configs_evaluated, wall_s, run_id)")
     if not args.skip_figures and args.evaluator != "stub":
@@ -308,6 +321,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
     p.add_argument("--scores-path", default=None, help="optional channel scores npz for TorchEvaluator")
     p.add_argument("--max-unique-evals", type=int, default=None, help="optional unique eval cap for rl_*")
+    p.add_argument(
+        "--min-act-frac",
+        type=float,
+        default=0.005,
+        help="minimum per-layer activation fraction for Option B (rl_joint, random, rl_act_only)",
+    )
     return p
 
 
@@ -345,13 +364,20 @@ def main(argv: list[str] | None = None) -> list[tuple[dict, dict]]:
     }
 
     summary: list[tuple[dict, dict]] = []
-    val_row, final_row, _ = _run_or_resume(evaluator, method="static", seed=0, n=1, **common)
+    val_row, final_row, _ = _run_or_resume(
+        evaluator, method="static", seed=0, n=1, min_act_frac=0.0, **common
+    )
     summary.append((val_row, final_row))
 
     n_unique_by_seed: dict[int, int] = {}
     for seed in args.seeds:
         val_row, final_row, n_unique = _run_or_resume(
-            evaluator, method="rl_joint", seed=seed, n=args.episodes, **common
+            evaluator,
+            method="rl_joint",
+            seed=seed,
+            n=args.episodes,
+            min_act_frac=args.min_act_frac,
+            **common,
         )
         n_unique_by_seed[seed] = n_unique
         summary.append((val_row, final_row))
@@ -364,12 +390,14 @@ def main(argv: list[str] | None = None) -> list[tuple[dict, dict]]:
             seed=seed,
             n=matched_n,
             expected_n=matched_n,
+            min_act_frac=args.min_act_frac,
             **common,
         )
         summary.append((val_row, final_row))
 
     if args.ablations:
         for method in ("rl_weight_only", "rl_act_only"):
+            method_min_act = 0.0 if method == "rl_weight_only" else args.min_act_frac
             for seed in args.seeds:
                 matched_cap = n_unique_by_seed[seed]
                 cap = (
@@ -379,7 +407,12 @@ def main(argv: list[str] | None = None) -> list[tuple[dict, dict]]:
                 )
                 ablation_common = {**common, "max_unique_evals": cap}
                 val_row, final_row, _ = _run_or_resume(
-                    evaluator, method=method, seed=seed, n=args.episodes, **ablation_common
+                    evaluator,
+                    method=method,
+                    seed=seed,
+                    n=args.episodes,
+                    min_act_frac=method_min_act,
+                    **ablation_common,
                 )
                 summary.append((val_row, final_row))
 

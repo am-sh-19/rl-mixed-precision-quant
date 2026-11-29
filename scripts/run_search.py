@@ -62,6 +62,7 @@ def run_search(
     episodes: int = 100,
     max_unique_evals: int | None = None,
     top_k: int = 5,
+    min_act_frac: float = 0.0,
     runs_path: str | Path = "results/runs.jsonl",
     cache_path: str | Path | None = None,
     final_out: str | Path | None = None,
@@ -71,6 +72,9 @@ def run_search(
     notes: str = "",
 ) -> SearchOutcome:
     """Execute one search/baseline method through `SearchController` and record final results."""
+    if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
+        raise ValueError(f"{method} requires min_act_frac=0.0")
+
     controller = SearchController(
         evaluator=evaluator,
         method=method,
@@ -90,7 +94,14 @@ def run_search(
     elif method == "static":
         cfg, trials = static_saliency(controller.ev.salience(), budget), []
     elif method == "random":
-        cfg, _, trials = random_search(controller.ev, budget, n, seed, on_eval=controller.record_trial)
+        cfg, _, trials = random_search(
+            controller.ev,
+            budget,
+            n,
+            seed,
+            on_eval=controller.record_trial,
+            min_act_frac=min_act_frac,
+        )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
             controller.ev,
@@ -101,6 +112,7 @@ def run_search(
             checkpoint_dir=checkpoint_dir,
             on_eval=controller.record_trial,
             max_unique_evals=max_unique_evals,
+            min_act_frac=min_act_frac,
         )
         # Resumed PPO checkpoints load prior trials without calling on_eval; sync unique keys here.
         controller.unique_keys.update(c.key() for c, _ in trials)
@@ -115,8 +127,10 @@ def run_search(
         # config evaluated once on held-out test.
         effective_top_k = 1 if final_split == "val" else top_k
         selected_cfg, val_res, _ = controller.promote_top_k(trials, split="val", top_k=effective_top_k)
+        meta = {**selected_cfg.meta, "min_act_frac": float(min_act_frac)}
         if is_rl:
-            selected_cfg = replace(selected_cfg, meta={**selected_cfg.meta, "n_episodes": len(trials)})
+            meta["n_episodes"] = len(trials)
+        selected_cfg = replace(selected_cfg, meta=meta)
     else:
         selected_cfg = cfg
         val_res = (
@@ -181,6 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--episodes", type=int, default=100, help="training episodes (rl_*)")
     p.add_argument("--max-unique-evals", type=int, default=None, help="stop rl_* after N unique val_subset")
     p.add_argument("--top-k", type=int, default=5, help="top unique val_subset configs promoted to val")
+    p.add_argument("--min-act-frac", type=float, default=0.0, help="minimum per-layer activation fraction")
     p.add_argument("--cache", default=None, help="persistent JSONL evaluation cache path")
     p.add_argument("--final-out", default=None, help="explicit JSONL path for is_final=True row")
     p.add_argument(
@@ -225,6 +240,7 @@ def main(argv: list[str] | None = None) -> None:
         episodes=a.episodes,
         max_unique_evals=a.max_unique_evals,
         top_k=a.top_k,
+        min_act_frac=a.min_act_frac,
         runs_path=a.out,
         cache_path=a.cache,
         final_out=final_out,
