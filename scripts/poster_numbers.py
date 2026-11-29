@@ -55,7 +55,7 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
 # Best uniform (weight_frac, act_frac) cell that fits the 5% budget when activation outliers are
 # charged for a context of T tokens (memory.py charges them at REF_TOKENS). Chosen on val from the
 # A3 joint grid: a diagnostic, not a final result. macro prefix -> context tokens.
-BEST_UNIFORM_CONTEXTS: dict[str, int] = {"Ctx": 512, "CtxTwo": 1024, "CtxFour": 2048}
+BEST_UNIFORM_CONTEXTS: dict[str, int] = {"Ctx": 512, "CtxTwo": 1024, "CtxFour": 2048, "CtxBeyond": 4096}
 BEST_UNIFORM_BUDGET = 0.05
 
 # macro name -> (bytes from memory.py, divisor, unit decimals)
@@ -132,7 +132,7 @@ def render(rows: dict[str, dict]) -> str:
         out.append(f"\\newcommand{{\\n{prefix}Tokens}}{{{tokens:,}}}  {src}")
         out.append(f"\\newcommand{{\\n{prefix}W}}{{{100 * m['weight_frac']:g}}}  {src}")
         out.append(f"\\newcommand{{\\n{prefix}A}}{{{100 * m['act_frac']:g}}}  {src}")
-        out.append(f"\\newcommand{{\\n{prefix}Ppl}}{{{r['ppl']:.2f}}}  {src}")
+        out.append(f"\\newcommand{{\\n{prefix}Ppl}}{{{r['ppl']:.{1 if r['ppl'] < 100 else 0}f}}}  {src}")
         mib = uniform_bytes(m["weight_frac"], m["act_frac"], tokens) / 2**20
         out.append(f"\\newcommand{{\\n{prefix}MiB}}{{{mib:.1f}}}  {src}")
     for name, (nbytes, div, dec) in ACCOUNTING.items():

@@ -44,3 +44,20 @@ def test_uniform_bytes_matches_committed_rows():
         m = rows[rid]["config"]["meta"]
         got = pn.uniform_bytes(m["weight_frac"], m["act_frac"], 512)
         assert got == pytest.approx(rows[rid]["exception_bytes"])
+
+
+def test_poster_figures_render(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("poster_figures", ROOT / "scripts/poster_figures.py")
+    pf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pf)
+    monkeypatch.setattr(pf.pn, "ROOT", tmp_path)
+    (tmp_path / "poster").mkdir()
+    real = pn.load_rows()
+    monkeypatch.setattr(pf.pn, "load_rows", lambda: real)
+    pf.main()
+    assert {p.name for p in (tmp_path / "poster/figures").iterdir()} == {
+        "context.pdf",
+        "bits.pdf",
+        "budget.pdf",
+        "mechanism.pdf",
+    }
