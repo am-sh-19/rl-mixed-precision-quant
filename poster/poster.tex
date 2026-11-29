@@ -115,31 +115,33 @@ RL, activations only & ablation \\
 % ---------------- Column 3: early results and next steps ----------------
 \begin{column}{0.30\paperwidth}
 \hd{Early results}
-\headline{\color{accent}[HEADLINE FROM REAL DATA, e.g. ``W4A4 raises perplexity 20x; a 5\% FP16 budget recovers X\%'']}
-\includegraphics[width=0.96\linewidth]{figures/f3_methods_5pct.pdf}
+\headline{5\% FP16 cuts W4A4 PPL from 205.4 to 11.58 (uniform joint) and 11.98 (static); 100-ep RL lags.}
+{\centering\includegraphics[width=0.68\linewidth]{figures/f3_methods_5pct.pdf}\par}
 
-\vspace{0.6em}
+\vspace{0.3em}
 \begin{tabular}{@{}lrr@{}}
 \toprule
-Method & WikiText-2 val PPL & Exception MiB \\
+Method & val PPL & MiB \\
 \midrule
-% FP16 val run_id=d9ca6d99; Uniform W4A4 val run_id=e21e2183 (Tesla T4, batch 8)
+% All rows Tesla T4, batch 8, 1 C4 calibration draw (b39c7c73...):
+% FP16 d9ca6d99; W4A4 e21e2183; Uniform joint 46cde15f; Static 6f3d7cf5; Random 1a0527ef; RL 07f448e1
 FP16 & 10.22 & n/a \\
 Uniform W4A4 & 205.4 & 0 \\
-Static saliency, 5\% & \ph{ } & \ph{ } \\
-Random valid, 5\% & \ph{ } & \ph{ } \\
-Joint RL, 5\% (preliminary) & \ph{ } & \ph{ } \\
+Uniform joint (0.5\% w, 1\% a) & 11.58 & 20.4 \\
+Static saliency, 5\% & 11.98 & 24.4 \\
+Random valid, 5\% (1 seed) & 15.00 & 24.4 \\
+Joint RL, 5\% (1 seed, 100 eps) & 16.99 & 24.5 \\
 \bottomrule
 \end{tabular}
 
-\vspace{0.4em}
-{\color{muted}\small Fake-quantized reference implementation. Latency is not a deployment measurement. \ph{N} seeds.}
+\vspace{0.2em}
+{\color{muted}\small Fake-quant reference (T4, bs 8, 1 C4 draw); latency not deployment. Random/RL: 1 seed, 100 configs.}
 
 \hd{Next steps (to Dec 13)}
 \begin{itemize}
-\item 10\% budget, \ph{N} RL seeds, weight-only and activation-only ablations.
-\item HellaSwag for FP16, W4A4, static and final joint RL.
-\item Search cost: perplexity vs number of configs evaluated, RL vs random.
+\item Paced RL (0.5\% act floor), 10\% budget, 3 seeds, weight/act ablations.
+\item Held-out WikiText-2 test and HellaSwag for FP16, W4A4, static and joint RL.
+\item Search cost: PPL vs configs evaluated, RL vs matched random.
 \end{itemize}
 
 \hd{Risks}
