@@ -1,0 +1,108 @@
+% Method figure 2 (task C5): one RL allocation episode.
+% Grounded in src/rlmpq/rl/env.py (AllocationEnv._obs, action_masks, _clip, step, reward_fn),
+% src/rlmpq/config.py (grids, LayerAlloc: one action per block) and src/rlmpq/memory.py (costs, budget).
+% src/rlmpq/rl/train_ppo.py is still a stub; its docstring specifies sb3-contrib MaskablePPO.
+% The mask in the 5x5 grid is illustrative: it is the true feasible set for 1.5 MiB of budget left
+% (per-block costs from memory.layer_exception_bytes).
+% The state list omits env.py's constant "layer size" feature (always 1.0 for TinyLlama).
+% Shared fonts, colours and styles: figstyle.tex.
+% Build: tectonic fig_rl_loop.tex
+\documentclass[tikz,border=4pt]{standalone}
+\input{figstyle}
+\definecolor{done}{HTML}{A3A3A0}
+\definecolor{todo}{HTML}{DEDEDB}
+\definecolor{off}{HTML}{ECECEA}
+
+\begin{document}
+\sansmath
+\begin{tikzpicture}[
+  font=\main,
+  small/.style={text=muted, font=\nfont, align=left},
+  parr/.style={-{Stealth[length=7pt]}, line width=1.4pt, color=accent},
+]
+% ---------------- decoder blocks 1..22 ----------------
+\def\bw{0.52}\def\bp{0.68}\def\bx{0.27}\def\by{9.65}
+\def\cur{10}   % the block being decided in this snapshot
+\node[title] at (-0.05,10.95) {Decoder blocks 1 to 22, in order};
+\foreach \i in {1,...,22} {
+  \pgfmathsetmacro{\x}{\bx+(\i-1)*\bp}
+  \ifnum\i<\cur \def\fc{done}\else\def\fc{todo}\fi
+  \ifnum\i=\cur \def\fc{accent}\fi
+  \fill[\fc] (\x,\by) rectangle ++(\bw,\bw);
+}
+\pgfmathsetmacro{\xcur}{\bx+(\cur-1)*\bp+0.5*\bw}
+\pgfmathsetmacro{\xend}{\bx+21*\bp+\bw}
+\node[note, text=accent, anchor=south, inner sep=1pt] at (\xcur,\by+\bw+0.02) {$l$};
+
+% ---------------- state ----------------
+\fill[panel] (-0.25,3.15) rectangle (5.5,8.3);
+\node[title] at (-0.05,7.6) {State $s_l$};
+\foreach \t [count=\k from 0] in {position $(l{-}1)/21$, weight salience, act.\ salience, previous action, budget left} {
+  \node[lbl, anchor=base west] at (-0.05,6.75-0.78*\k) {\t};
+}
+% budget-left gauge
+\fill[todo] (4.0,3.67) rectangle (5.25,3.97);
+\fill[done] (4.0,3.67) rectangle (4.85,3.97);
+
+% ---------------- policy ----------------
+\coordinate (P) at (\xcur,5.7);
+\fill[tint] (P) circle (0.98);
+\node[text=accent, font=\fontsize{26}{28}\selectfont] at ($(P)+(0,0.2)$) {$\pi$};
+\node[text=accent, font=\nfont] at ($(P)+(0,-0.45)$) {policy};
+
+% ---------------- action grid ----------------
+% rows: weight_frac, cols: act_frac, both {0, 0.5, 1, 2, 4}%
+\def\gx{9.7}\def\gy{4.35}\def\gc{0.55}
+\fill[panel] (8.0,3.15) rectangle (16.3,8.3);
+\node[title] (ta) at (8.2,7.6) {Action $a_l$};
+\node[small, anchor=base west] at ($(ta.base east)+(0.3,0)$) {one of 25 pairs};
+% feasible[row][col] for 1.5 MiB left (row 0 = weight 0%)
+\def\feas{{{1,1,1,1,0},{1,1,1,1,0},{1,1,1,0,0},{0,0,0,0,0},{0,0,0,0,0}}}
+\foreach \r in {0,...,4} {
+  \foreach \c in {0,...,4} {
+    \pgfmathtruncatemacro{\ok}{\feas[\r][\c]}
+    \pgfmathsetmacro{\x}{\gx+\c*\gc}
+    \pgfmathsetmacro{\y}{\gy+\r*\gc}
+    \ifnum\ok=1
+      \fill[todo, draw=panel, line width=1.4pt] (\x,\y) rectangle ++(\gc,\gc);
+    \else
+      \fill[off, draw=panel, line width=1.4pt] (\x,\y) rectangle ++(\gc,\gc);
+      \draw[muted!70, line width=0.8pt] (\x+0.16,\y+0.16) -- (\x+\gc-0.16,\y+\gc-0.16);
+    \fi
+  }
+}
+% chosen action: weight 0.5%, act 1%
+\fill[accent, draw=panel, line width=1.4pt] (\gx+2*\gc,\gy+1*\gc) rectangle ++(\gc,\gc);
+\foreach \v [count=\k from 0] in {0,.5,1,2,4} {
+  \node[small, anchor=north, inner sep=2pt] at (\gx+\k*\gc+0.5*\gc,\gy) {\v};
+  \node[small, anchor=east, inner sep=2pt] at (\gx,\gy+\k*\gc+0.5*\gc) {\v};
+}
+\node[lbl, anchor=base] at (\gx+2.5*\gc,3.35) {act \%};
+\node[lbl, anchor=south, rotate=90] at (\gx-0.62,\gy+2.5*\gc) {weight \%};
+% legend
+\fill[off] (12.75,6.05) rectangle ++(0.42,0.42);
+\draw[muted!70, line width=0.8pt] (12.75+0.12,6.05+0.12) -- (12.75+0.3,6.05+0.3);
+\node[note, anchor=base west] at (13.3,6.12) {over budget:};
+\node[note, anchor=base west] at (13.3,5.55) {masked};
+\fill[accent] (12.75,4.6) rectangle ++(0.42,0.42);
+\node[note, anchor=base west] at (13.3,4.67) {chosen};
+
+% ---------------- loop arrows ----------------
+\draw[arr] (\xcur-0.15,\by-0.06) -- (3.5,8.36);
+\node[small, anchor=base east] at (4.75,9.1) {observe};
+\draw[arr] (5.5,5.7) -- ($(P)+(-1.05,0)$);
+\draw[parr] ($(P)+(1.05,0)$) -- (7.95,5.7);
+\draw[arr] (9.3,8.36) -- (\xcur+0.15,\by-0.06);
+\node[note, anchor=base west] at (9.95,8.95) {apply to block $l$;};
+\node[note, anchor=base west] at (9.95,8.45) {spend cost$(a_l)$ of budget};
+
+% ---------------- evaluation and reward ----------------
+\fill[panel] (-0.25,0.0) rectangle (17.5,2.75);
+\node[anchor=base west] at (-0.05,2.0) {\main\bfseries After block 22:\ \mdseries PPL on WikiText-2 val subset};
+\node[lbl, anchor=base west] at (-0.05,1.1)
+  {$r = \log\mathrm{PPL}_{\mathrm{W4A4}} - \log\mathrm{PPL} - \lambda\,(\mathrm{lat}/\mathrm{lat}_{\mathrm{W4A4}} - 1)$};
+\node[note, anchor=base west] at (-0.05,0.35) {$r = 0$ for blocks 1 to 21; $r$ trains $\pi$ (MaskablePPO)};
+\draw[arr, rounded corners=10pt] (\xend+0.1,\by+0.5*\bw) -- (17.1,\by+0.5*\bw) -- (17.1,2.8);
+\draw[parr] (\xcur,2.8) -- ($(P)+(0,-1.05)$);
+\end{tikzpicture}
+\end{document}

@@ -1,129 +1,636 @@
-"""Poster figures from results/runs.jsonl (owner: C, task C4).
+"""Poster figures F1-F4 from committed results/final_*.jsonl files (owner: C, task C4).
 
 python scripts/make_figures.py                 # real results only
 python scripts/make_figures.py --allow-stub    # pipeline test; output is watermarked STUB
+
+F1 f1_precision_2x2   val ppl of FP16, W4A16, W16A4, W4A4
+F2 f2_joint_grid      the 5x5 joint grid, budget frontiers, best feasible cells
+F3 f3_methods_5pct    best feasible weight-only, activation-only and uniform joint cells at the first budget,
+                      the random-channel control at the joint cell, and the final static / random / rl_* rows
+                      of results/final_<method>.jsonl at that budget
+F4 f4_accounting      joint vs activation-only gap at other reference contexts and with shared inputs
+
+The joint grid is the one (GPU, batch size, torch, calibration draw) block of final_joint_grid.jsonl with all
+25 cells on both splits; the reference rows come from their own final files, in the same environment when
+they have it. Every cell is chosen on val_subset and shown on val. The latest row wins wherever the files
+repeat a configuration (results.latest_row). Every plotted number and its run_id is printed.
 """
 
 import argparse
+import statistics
+import sys
+import textwrap
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import LinearSegmentedColormap, LogNorm
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import FixedLocator, MultipleLocator, NullFormatter, NullLocator
 
-from rlmpq.eval.provenance import assert_one_environment
-from rlmpq.results import load_results
+from rlmpq.config import ACT_FRAC_GRID, BUDGETS, TINYLLAMA, WEIGHT_FRAC_GRID, QuantConfig
+from rlmpq.eval.provenance import assert_one_environment, row_env
+from rlmpq.joint_grid import METHOD, MIB, RECOST_TOKENS, best_cells, best_feasible, blocks, grid_cells
+from rlmpq.memory import REF_TOKENS, budget_bytes, exception_bytes
+from rlmpq.results import git_dirty, latest_row, load_results
 
 INK, BODY, MUTED, GRID = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E6E6E3"
-COLOR = {
-    "rl_joint": "#E06C3B",
-    "static": "#2a78d6",
-    "rl_weight_only": "#1baf7a",
-    "rl_act_only": "#1baf7a",
-    "random": MUTED,
-    "uniform_w4a4": INK,
-}
+ACCENT, OFF = "#E06C3B", "#F2F2EF"  # OFF: cells outside every budget
+SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
     "rl_joint": "Joint RL",
     "static": "Static saliency",
     "random": "Random valid",
     "rl_weight_only": "RL, weights only",
     "rl_act_only": "RL, activations only",
-    "uniform_w4a4": "Uniform W4A4",
 }
+RUN_METHODS = tuple(LABEL)  # search methods F3 adds, from committed results/final_<method>.jsonl
+RANDOM_CONTROL = f"{METHOD}_random_layer"  # run_joint_grid.py --controls: seeded random weight channels
+F1_ROWS = (  # (method, printed name, tick label, highlighted: activations at 4 bits), top to bottom
+    ("fp16", "FP16", "FP16", False),
+    ("uniform_w4a16", "W4A16", "W4A16\n4-bit weights", False),
+    ("uniform_w16a4", "W16A4", "W16A4\n4-bit activations", True),
+    ("uniform_w4a4", "W4A4", "W4A4\nboth 4-bit", True),
+)
+CELLS = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
+SELECT, SHOW = "val_subset", "val"  # cells are chosen on SELECT, their SHOW perplexity is plotted
+F3_BUDGET = BUDGETS[0]
+PPL_TICKS = (10, 20, 50, 100, 200)
+# Sized for the poster. POSTER_W mirrors poster.tex: a 0.30\paperwidth column of the 48 in poster, figure at
+# 0.96\linewidth (13.8 in). Every figure is FIG_W wide, so it is scaled by POSTER_W / FIG_W = 2.88 and TITLE,
+# MAIN and SMALL print at about 37, 32 and 23 pt. Change both together.
+POSTER_W, FIG_W = 0.96 * 0.30 * 48, 4.8
+TITLE, MAIN, SMALL = 13, 11, 8
+matplotlib.rcParams.update({"pdf.fonttype": 42, "font.size": SMALL})  # TrueType in the PDF, not Type 3
 
 
-def style(ax):
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    for s in ("left", "bottom"):
-        ax.spines[s].set_color(MUTED)
-    ax.tick_params(colors=BODY, length=0)
-    ax.grid(axis="y", color=GRID, linewidth=0.6)
+def pct(f):
+    return f"{f * 100:g}%"
+
+
+def style(ax, grid_axis="y"):
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.tick_params(colors=BODY, length=0, labelsize=SMALL)
+    if grid_axis:
+        ax.grid(axis=grid_axis, color=GRID, linewidth=0.6)
     ax.set_axisbelow(True)
 
 
-def pareto(rows, budget, out, stub):
-    fig, ax = plt.subplots(figsize=(6.4, 4.2), dpi=200)
-    style(ax)
-    tr = [r for r in rows if r["budget_frac"] == budget and r["method"] == "random" and not r["is_final"]]
-    if tr:
-        ax.scatter(
-            [r["exception_bytes"] / 2**20 for r in tr],
-            [r["ppl"] for r in tr],
-            s=14,
-            color=MUTED,
-            alpha=0.45,
-            linewidths=0,
-            label="Random trials",
-        )
-    for r in rows:
-        if r["budget_frac"] != budget or not r["is_final"] or r["method"] == "uniform_w4a4":
-            continue
-        x, y = r["exception_bytes"] / 2**20, r["ppl"]
-        ax.scatter(
-            [x], [y], s=70, color=COLOR.get(r["method"], BODY), zorder=3, edgecolors="white", linewidths=1.5
-        )
-        ax.annotate(
-            LABEL.get(r["method"], r["method"]),
-            (x, y),
-            xytext=(7, 0),
-            textcoords="offset points",
-            va="center",
-            color=INK,
-            fontsize=9,
-        )
-    w4 = [r for r in rows if r["method"] == "uniform_w4a4" and r["is_final"]]
-    if w4:
-        ax.axhline(w4[0]["ppl"], color=MUTED, linewidth=1, linestyle="--")
-        ax.text(ax.get_xlim()[0], w4[0]["ppl"], " Uniform W4A4", va="bottom", color=BODY, fontsize=8)
-    ax.set_xlabel("FP16 exception memory (MiB)", color=BODY)
-    ax.set_ylabel("WikiText-2 perplexity (lower is better)", color=BODY)
-    ax.set_title(
-        f"Perplexity vs. exception memory at a {budget:.0%} budget", color=INK, fontsize=11, loc="left"
-    )
+def log_ppl_axis(ax, lo, hi, values):
+    outside = [v for v in values if not lo < v < hi]
+    if outside:
+        raise ValueError(f"perplexities {outside} fall outside the axis {lo}..{hi}: widen it")
+    ax.set_xscale("log")
+    ax.set_xlim(lo, hi)
+    ax.xaxis.set_major_locator(FixedLocator([t for t in PPL_TICKS if lo <= t <= hi]))
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.xaxis.set_minor_formatter(NullFormatter())
+
+
+def new_fig(height, **kw):
+    return plt.subplots(figsize=(FIG_W, height), layout="constrained", **kw)
+
+
+def wrap(text, size):
+    """Wrap to the figure width: constrained layout does not wrap text (DejaVu Sans, ~0.57 em per char)."""
+    return textwrap.fill(text, int(FIG_W * 72 / (size * 0.57)), break_on_hyphens=False)
+
+
+def finish(fig, headline, footnote, out_dir, name, rows):
+    """Headline, footnote, STUB watermark if any plotted row is a stub row; writes PDF and 200 dpi PNG."""
+    fig.suptitle(wrap(headline, TITLE), x=0.01, ha="left", color=INK, fontsize=TITLE, fontweight="bold")
+    fig.supxlabel(wrap(footnote, SMALL), x=0.01, ha="left", color=MUTED, fontsize=SMALL, linespacing=1.3)
+    stub = any(r.get("evaluator") == "stub" for r in rows)
     if stub:
         fig.text(
             0.5,
             0.5,
             "STUB DATA",
-            fontsize=48,
-            color="#E06C3B",
+            fontsize=40,
+            color=ACCENT,
             alpha=0.18,
             ha="center",
             va="center",
             rotation=20,
         )
-    fig.tight_layout()
-    fig.savefig(out)
-    print("wrote", out)
+    stem = Path(out_dir) / (name + ("_STUB" if stub else ""))
+    for ext, kw in (("pdf", {}), ("png", {"dpi": 200})):
+        fig.savefig(f"{stem}.{ext}", **kw)
+        print("wrote", f"{stem}.{ext}")
+    plt.close(fig)
 
 
-def main():
+def value_label(ax, x, y, text):
+    """Value next to a dot on a log x axis: right of it, or left of it when the dot is in the right half."""
+    lo, hi = np.log(ax.get_xlim())
+    left = np.log(x) > (lo + hi) / 2
+    ax.annotate(
+        text,
+        (x, y),
+        xytext=(-9 if left else 9, 0),
+        textcoords="offset points",
+        ha="right" if left else "left",
+        va="center",
+        color=INK,
+        fontsize=MAIN,
+    )
+
+
+def dot_plot(ax, items, top_pad, refs=()):
+    """Horizontal dot plot on a log perplexity axis. `items` top to bottom: (tick label, ppl, value text,
+    highlighted). `refs` are other values drawn on the axis (reference lines), checked against its limits."""
+    style(ax, "x")
+    log_ppl_axis(ax, 8, 300, [i[1] for i in items] + list(refs))
+    ys = range(len(items) - 1, -1, -1)
+    for y, (_, x, text, hl) in zip(ys, items, strict=True):
+        ax.scatter(x, y, s=90, color=ACCENT if hl else MUTED, zorder=3, edgecolors="white", linewidths=1.5)
+        value_label(ax, x, y, text)
+    ax.set_yticks(list(ys), [i[0] for i in items], color=INK, fontsize=MAIN)
+    ax.set_ylim(-0.6, len(items) - 1 + top_pad)
+    ax.set_xlabel("val perplexity (log)", color=BODY, fontsize=MAIN)
+
+
+def latest(rows, **match):
+    """results.latest_row, or exit: the figures need the row."""
+    r = latest_row(rows, **match)
+    if r is None:
+        raise SystemExit(f"no row with {match}: the figures need it")
+    return r
+
+
+def load_final(results_dir, names, allow_stub, required=True):
+    """Rows of results/final_<name>.jsonl for each name, and the paths read. A stub row there is refused, not
+    dropped. A missing file is an error when `required`."""
+    rows, paths = [], []
+    for name in names:
+        path = Path(results_dir) / f"final_{name}.jsonl"
+        if not path.exists():
+            if required:
+                raise SystemExit(f"{path} not found: run from the repository root")
+            continue
+        rs = load_results(path, allow_stub=True)
+        stubs = [r["run_id"] for r in rs if r["evaluator"] == "stub"]
+        if stubs and not allow_stub:
+            raise SystemExit(
+                f"{path} holds stub rows ({', '.join(stubs[:3])}); stub numbers never leave the repo"
+            )
+        rows += rs
+        paths.append(path)
+    return rows, paths
+
+
+def pick_grid(grid_rows, env=None):
+    """(block key, SELECT grid, SHOW grid) of the one block with all CELLS on both splits. `env` narrows the
+    choice by a substring of the key as printed."""
+    full = {}
+    for key in blocks([r for r in grid_rows if r["method"] == METHOD]):
+        sel, show = grid_cells(grid_rows, SELECT, key), grid_cells(grid_rows, SHOW, key)
+        if all(c in sel and c in show for c in CELLS):
+            full[key] = (sel, show)
+    names = {key: "gpu {}, batch {}, torch {}, calibration {}".format(*key) for key in full}
+    if env:
+        full = {k: v for k, v in full.items() if env in names[k]}
+    if len(full) != 1:
+        found = "; ".join(names[k] for k in full) or "none"
+        raise SystemExit(
+            f"need one complete {METHOD} grid on {SELECT} and {SHOW}, found: {found}. Use --env."
+        )
+    [(key, (sel, show))] = full.items()
+    return key, sel, show
+
+
+def check_grid(grid):
+    """Logged bytes must be memory.py's for the cell (frontiers are drawn with them); exactly one draw."""
+    for (w, a), r in grid.items():
+        bytes_ = exception_bytes(QuantConfig.uniform(0.0, weight_frac=w, act_frac=a))
+        if abs(bytes_ - r["exception_bytes"]) > 1e-6:
+            raise SystemExit(f"row {r['run_id']} logs {r['exception_bytes']} B, memory.py gives {bytes_}")
+    draws = {d for r in grid.values() if (d := r["config"]["meta"].get("calibration_ids_sha256"))}
+    if len(draws) != 1:
+        raise SystemExit(f"the grid has {len(draws)} calibration draws; the figures need exactly one")
+
+
+def noise_spread(grid_rows, key):
+    """(max - min) / min SELECT perplexity of the noise-floor configs (weight fractions one or two channels
+    apart at one act_frac, logged by run_joint_grid.py) and their rows; (0, []) if there are none."""
+    cells = grid_cells(grid_rows, SELECT, key, noise=True)
+    acts = {k[1] for k, r in cells.items() if r["config"]["meta"].get("noise_point")}
+    if len(acts) != 1:
+        return 0.0, []
+    (act,) = acts
+    rs = [
+        r
+        for k, r in cells.items()
+        if k[1] == act and (r["config"]["meta"].get("noise_point") or k[0] == 0.01)
+    ]
+    ppl = [r["ppl"] for r in rs]
+    return (max(ppl) - min(ppl)) / min(ppl), rs
+
+
+def search_rows(rows, budget):
+    """Latest final row per search method at `budget` on SHOW."""
+    rows = [r for r in rows if r["is_final"] and r["budget_frac"] == budget and r["split"] == SHOW]
+    return [r for m in RUN_METHODS if (r := latest_row(rows, method=m))]
+
+
+def random_rows(grid_rows, env, cell):
+    """Latest SHOW row per seed of the random-channel control at `cell` in environment `env`."""
+    rs = [
+        r
+        for r in grid_rows
+        if r["method"] == RANDOM_CONTROL
+        and r["split"] == SHOW
+        and row_env(r) == env
+        and (r["config"]["meta"]["weight_frac"], r["config"]["meta"]["act_frac"]) == cell
+    ]
+    return [latest_row(rs, seed=s) for s in sorted({r["seed"] for r in rs})]  # RunRecord.seed: the control's
+
+
+def f1_precision(refs, env, out_dir, log):
+    fp16 = refs["fp16"]
+    items = []
+    for method, name, tick, hl in F1_ROWS:
+        r = refs[method]
+        note = "" if method == "fp16" else f" ({r['ppl'] / fp16['ppl']:.1f}x)"
+        items.append((tick, r["ppl"], f"{r['ppl']:.1f}{note}", hl))
+        log.append(("F1", name, SHOW, r["ppl"], r["run_id"]))
+    fig, ax = new_fig(3.9)
+    dot_plot(ax, items, top_pad=0.6)
+    foot = f"WikiText-2 val. {env[0]}, batch {env[1]}; 1 run each. (x) = multiple of FP16."
+    finish(
+        fig,
+        "Activation quantization causes the damage",
+        foot,
+        out_dir,
+        "f1_precision_2x2",
+        list(refs.values()),
+    )
+
+
+def frontier(ax, feasible, ls, text):
+    """Staircase between feasible and infeasible cells (rows weight_frac, columns act_frac), named on its
+    longest horizontal run."""
+    n_w, n_a = feasible.shape
+    runs = []  # (length, y, x0, x1)
+    for i in range(n_w):
+        for j in range(n_a):
+            if feasible[i, j] and j + 1 < n_a and not feasible[i, j + 1]:
+                ax.plot([j + 0.5] * 2, [i - 0.5, i + 0.5], color=BODY, lw=1.6, ls=ls, solid_capstyle="butt")
+        if i + 1 < n_w:
+            cols = [j for j in range(n_a) if feasible[i, j] and not feasible[i + 1, j]]
+            for j in cols:
+                ax.plot([j - 0.5, j + 0.5], [i + 0.5] * 2, color=BODY, lw=1.6, ls=ls, solid_capstyle="butt")
+            if cols:
+                runs.append((len(cols), i + 0.5, cols[0] - 0.5, cols[-1] + 0.5))
+    if runs:
+        _, y, x0, x1 = max(runs, key=lambda r: (r[0], r[1]))
+        ax.text(
+            (x0 + x1) / 2,
+            y,
+            text,
+            ha="center",
+            va="center",
+            color=INK,
+            fontsize=SMALL,
+            zorder=5,
+            bbox={"facecolor": "white", "edgecolor": "none", "pad": 1},
+        )  # knock-out behind the label
+
+
+def best_tags(grid_select, spread):
+    """{cell: tag} for the best feasible cell at each budget; budgets that pick one cell share its tag. A cell
+    whose next-best feasible rival is within `spread` (the channel-perturbation noise) is marked a tie (*)."""
+    tags = {}
+    for b in BUDGETS:
+        ppl = {k: r["ppl"] for k, r in grid_select.items()}
+        cap = budget_bytes(TINYLLAMA, b)
+        k = best_feasible(ppl, cap, REF_TOKENS, False)
+        rival = best_feasible({c: p for c, p in ppl.items() if c != k}, cap, REF_TOKENS, False)
+        tie = rival is not None and (ppl[rival] - ppl[k]) / ppl[k] < spread
+        tags.setdefault(k, []).append(pct(b) + ("*" if tie else ""))
+    return {k: "best " + ", ".join(v) for k, v in tags.items()}
+
+
+def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
+    wfs, afs = WEIGHT_FRAC_GRID, ACT_FRAC_GRID
+    ppl = np.array([[grid_show[(w, a)]["ppl"] for a in afs] for w in wfs])
+    mib = np.array([[grid_show[(w, a)]["exception_bytes"] / MIB for a in afs] for w in wfs])
+    caps = {b: budget_bytes(TINYLLAMA, b) / MIB for b in BUDGETS}
+    on = np.array([[a > 0 for a in afs] for _ in wfs])  # the colour scale spans these cells only
+    norm = LogNorm(ppl[on].min(), ppl[on].max())
+    fig, ax = new_fig(5.6)
+    style(ax, None)
+    over = mib > max(caps.values())
+    ax.imshow(np.where(over, np.nan, ppl), cmap=SEQ, norm=norm, aspect="equal")
+    ax.annotate(
+        "off scale",
+        (afs.index(0.0), -0.5),
+        xytext=(0, 3),
+        textcoords="offset points",
+        ha="center",
+        va="bottom",
+        color=MUTED,
+        fontsize=SMALL,
+    )
+    for b in BUDGETS:
+        k = best_cells(grid_select, b)["any"]
+        r = grid_select[k]
+        log.append(("F2", f"best at {pct(b)}: w {pct(k[0])} a {pct(k[1])}", SELECT, r["ppl"], r["run_id"]))
+    tags = {(wfs.index(k[0]), afs.index(k[1])): t for k, t in best_tags(grid_select, spread).items()}
+    for i, w in enumerate(wfs):
+        for j, a in enumerate(afs):
+            if over[i, j]:
+                ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, color=OFF, lw=0))
+            elif not on[i, j]:  # off scale: a neutral fill, not the darkest blue
+                ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, color=BODY, lw=0))
+            dark = not over[i, j] and (not on[i, j] or norm(ppl[i, j]) > 0.5)
+            color = "white" if dark else (MUTED if over[i, j] else INK)
+            fmt = f"{ppl[i, j]:.0f}" if ppl[i, j] >= 100 else f"{ppl[i, j]:.1f}"
+            ax.text(j, i - 0.02, fmt, ha="center", va="center", color=color, fontsize=MAIN)
+            ax.text(
+                j, i + 0.25, f"{mib[i, j]:.0f} MiB", ha="center", va="center", color=color, fontsize=SMALL
+            )
+            if (i, j) in tags:
+                ax.add_patch(
+                    Rectangle((j - 0.46, i - 0.46), 0.92, 0.92, fill=False, ec=ACCENT, lw=2.5, zorder=4)
+                )
+                ax.text(j, i - 0.31, tags[(i, j)], ha="center", va="center", color=color, fontsize=SMALL)
+            log.append(("F2", f"cell w {pct(w)} a {pct(a)}", SHOW, ppl[i, j], grid_show[(w, a)]["run_id"]))
+    for b, ls in zip(BUDGETS, ("--", "-"), strict=True):
+        frontier(ax, mib <= caps[b], ls, f"{pct(b)} budget, {caps[b]:.1f} MiB")
+    ax.set_xticks(range(len(afs)), [pct(f) for f in afs], color=BODY)
+    ax.set_yticks(range(len(wfs)), [pct(f) for f in wfs], color=BODY)
+    ax.set_xlabel("activation outliers in FP16", color=BODY, fontsize=MAIN)
+    ax.set_ylabel("weight channels in FP16", color=BODY, fontsize=MAIN)
+    col0 = [p for w, p in zip(wfs, ppl[:, afs.index(0.0)], strict=True) if w > 0]
+    tie = (
+        f"*tie: next-best cell within the {spread:.2%} channel-perturbation spread. "
+        if any("*" in t for t in tags.values())
+        else ""
+    )
+    foot = (
+        f"Val ppl; MiB per memory.py ({REF_TOKENS} tok, per linear). Grey: over {pct(max(BUDGETS))}. "
+        f"Best cells picked on val_subset. {tie}a = 0: activations unprotected; w > 0 cells span "
+        f"{(max(col0) - min(col0)) / min(col0):.0%}, no trend. {note}"
+    )
+    finish(
+        fig,
+        "Activation protection drives most of the drop",
+        foot,
+        out_dir,
+        "f2_joint_grid",
+        [*grid_select.values(), *grid_show.values()],
+    )
+
+
+def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, log):
+    best = best_cells(grid_select, F3_BUDGET)
+    entries = []  # (tick label, printed name, row), bottom to top
+    for kind, name, short in (
+        ("weight-only", "Best weight-only cell", "Weight-only"),
+        ("activation-only", "Best activation-only cell", "Activation-only"),
+        ("joint", "Best uniform joint cell", "Uniform joint"),
+    ):
+        k = best[kind]
+        if k is None:
+            raise SystemExit(f"no feasible {kind} cell at the {pct(F3_BUDGET)} budget")
+        cell = f"w {pct(k[0])}, a {pct(k[1])}"
+        entries.append((f"{short}\n{cell}", f"{name} ({cell})", grid_show[k]))
+    entries += [(LABEL[r["method"]], LABEL[r["method"]], r) for r in methods]
+    top = min(r["ppl"] for *_, r in entries)
+    items = [
+        (tick, r["ppl"], f"{r['ppl']:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)", r["ppl"] == top)
+        for tick, _, r in entries
+    ]
+    log += [("F3", name, SHOW, r["ppl"], r["run_id"]) for _, name, r in entries]
+    jcell = best["joint"]
+    none = grid_show[(0.0, jcell[1])]  # the joint cell's activations alone: what random weights must beat
+    if len(randoms) >= 2:
+        rp = [r["ppl"] for r in randoms]
+        mean, sd = statistics.mean(rp), statistics.stdev(rp)
+        text = f"{mean:.2f} ± {sd:.2f} (w 0: {none['ppl']:.2f})"
+        ry = 2  # bottom-up row, just under the uniform joint cell it controls for
+        items.insert(ry, ("Same cell,\nrandom weights", mean, text, False))
+        log += [
+            ("F3", f"random weights at the joint cell, seed {r['seed']}", SHOW, r["ppl"], r["run_id"])
+            for r in randoms
+        ]
+        log.append(("F3", f"random weights: mean of {len(rp)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
+        log.append(
+            (
+                "F3",
+                f"activations alone at the joint cell (w 0%, a {pct(jcell[1])})",
+                SHOW,
+                none["ppl"],
+                none["run_id"],
+            )
+        )
+    lines = ((refs["fp16"], "FP16", "FP16", 1), (refs["uniform_w4a4"], "W4A4", "Uniform W4A4", -1))
+    fig, ax = new_fig(1.45 + 0.5 * len(items))
+    dot_plot(ax, items[::-1], top_pad=0.9, refs=[r["ppl"] for r, *_ in lines])
+    if len(randoms) >= 2:  # one small dot per seed, just under the mean
+        ax.scatter(rp, [ry - 0.25] * len(rp), s=14, color=MUTED, zorder=2, linewidths=0)
+    for r, short, name, side in lines:  # labels point into the plot
+        ax.axvline(r["ppl"], color=MUTED, lw=1, ls="--", zorder=1)
+        ax.annotate(
+            f"{short} {r['ppl']:.1f}",
+            (r["ppl"], len(items) - 0.45),
+            xytext=(4 * side, 0),
+            textcoords="offset points",
+            ha="left" if side > 0 else "right",
+            va="bottom",
+            color=BODY,
+            fontsize=SMALL,
+        )
+        log.append(("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]))
+    act, jnt = grid_show[best["activation-only"]]["ppl"], grid_show[jcell]["ppl"]
+    gain = (act - jnt) / act
+    claim = (
+        f"salient weights add {gain:.0%} over activation-only"
+        if gain > 0
+        else "activation-only matches or beats salient weights"
+    )
+    if len(randoms) >= 2:
+        rgain = (none["ppl"] - mean) / none["ppl"]
+        claim += "; random ones add nothing" if rgain <= 0 else f"; random ones add {rgain:.1%}"
+    headline = f"At {pct(F3_BUDGET)} ({REF_TOKENS} tok), {claim}"
+    foot = (
+        "Uniform: same fractions in all 22 blocks. Picked on val_subset (⊂ val, not held out). Random: "
+        f"weight channels drawn per linear, {len(randoms)} seeds, mean ± sd. {note}"
+    )
+    rows = [r for *_, r in entries] + randoms + [none] + [r for r, *_ in lines]
+    finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
+
+
+def f4_accounting(grid_select, grid_show, note, out_dir, log):
+    def gap(b, shared, t):
+        """(% lower SHOW ppl of best joint than best activation-only cell, their rows, cells), or None."""
+        cells = best_cells(grid_select, b, t, shared)
+        j, a = cells["joint"], cells["activation-only"]
+        if j is None or a is None:
+            return None
+        pj, pa = grid_show[j]["ppl"], grid_show[a]["ppl"]
+        return 100 * (pa - pj) / pa, grid_show[j], grid_show[a], j, a
+
+    gaps = {(b, s, t): gap(b, s, t) for b in BUDGETS for s in (False, True) for t in RECOST_TOKENS}
+    vals = [g[0] for g in gaps.values() if g is not None]
+    if not vals:
+        raise SystemExit(
+            "F4: no budget and accounting has both a feasible w>0 cell and an activation-only cell"
+        )
+    for (b, shared, t), g in gaps.items():
+        if g is None:
+            continue
+        value, rj, ra, j, a = g
+        name = f"{pct(b)} {'shared' if shared else 'per linear'} {t} tok"
+        log.append(("F4", f"{name}: joint w {pct(j[0])} a {pct(j[1])}", SHOW, rj["ppl"], rj["run_id"]))
+        log.append(("F4", f"{name}: act-only a {pct(a[1])}", SHOW, ra["ppl"], ra["run_id"]))
+        log.append(("F4", f"{name}: gap (%, plotted)", SHOW, value, f"{rj['run_id']}/{ra['run_id']}"))
+    lo, hi = min(min(vals), 0) - 2.5, max(vals) + 2.5
+    fig, axes = new_fig(5.8, nrows=len(BUDGETS), sharex=True, sharey=True)
+    for ax, b in zip(axes, BUDGETS, strict=True):
+        style(ax, "y")
+        ax.axhline(0, color=MUTED, lw=1)
+        ax.text(
+            RECOST_TOKENS[0] / 1.25, -0.4, "activation-only wins below", color=MUTED, fontsize=SMALL, va="top"
+        )
+        for shared, color, label in ((False, ACCENT, "per linear"), (True, BODY, "shared inputs")):
+            pts = [(t, gaps[(b, shared, t)][0]) for t in RECOST_TOKENS if gaps[(b, shared, t)] is not None]
+            if not pts:
+                continue
+            xs, ys = zip(*pts, strict=True)
+            ax.plot(xs, ys, color=color, lw=2.2, marker="o", ms=6, mec="white", mew=1, zorder=3)
+            below = not shared  # label at the line's end: per linear under it, shared inputs over it
+            ax.annotate(
+                label,
+                (xs[-1], ys[-1]),
+                xytext=(0, -8 if below else 8),
+                textcoords="offset points",
+                ha="right",
+                va="top" if below else "bottom",
+                color=INK,
+                fontsize=MAIN,
+            )
+            if b == F3_BUDGET and not shared and REF_TOKENS in xs:  # the accounting F2 and F3 use
+                y = ys[xs.index(REF_TOKENS)]
+                ax.scatter(
+                    [REF_TOKENS], [y], s=150, facecolors="none", edgecolors=ACCENT, linewidths=1.5, zorder=4
+                )
+                ax.annotate(
+                    "used on poster",
+                    (REF_TOKENS, y),
+                    xytext=(9, 4),
+                    textcoords="offset points",
+                    ha="left",
+                    va="bottom",
+                    color=INK,
+                    fontsize=SMALL,
+                )
+        for t in sorted({t for (bb, _, t), g in gaps.items() if bb == b and g is None}):
+            ax.annotate(
+                "no w>0\ncell fits",
+                (t, 0),
+                xytext=(0, -5),
+                textcoords="offset points",
+                ha="center",
+                va="top",
+                color=MUTED,
+                fontsize=SMALL,
+            )
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(RECOST_TOKENS, [str(t) for t in RECOST_TOKENS], color=BODY)
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_xlim(RECOST_TOKENS[0] / 1.3, RECOST_TOKENS[-1] * 1.3)
+        ax.set_ylim(lo, hi)
+        ax.yaxis.set_major_locator(MultipleLocator(4))
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}%"))
+        ax.set_title(f"{pct(b)} budget", color=INK, fontsize=MAIN, loc="left")
+    axes[-1].set_xlabel("reference context (tokens)", color=BODY, fontsize=MAIN)
+    fig.supylabel("best w>0 cell vs best activation-only\n(% lower val ppl)", color=BODY, fontsize=MAIN)
+    foot = f"Best feasible cells picked on val_subset; only the bytes are re-costed. {note}"
+    finish(
+        fig,
+        "Joint's edge depends on outlier accounting",
+        foot,
+        out_dir,
+        "f4_accounting",
+        [*grid_select.values(), *grid_show.values()],
+    )
+
+
+def warn_uncommitted(paths):
+    try:
+        dirty = git_dirty(*map(str, paths))
+    except Exception:
+        return
+    if dirty:
+        print(
+            f"WARNING: result files differ from the last commit; do not share these figures:\n{dirty}",
+            file=sys.stderr,
+        )
+
+
+def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--results", default="results/runs.jsonl")
+    p.add_argument("--results-dir", default="results", help="folder holding the final_*.jsonl files")
     p.add_argument("--out", default="poster/figures")
+    p.add_argument("--env", help="substring of the grid block to plot, if several are complete")
     p.add_argument("--allow-stub", action="store_true")
     p.add_argument(
         "--allow-mixed-env",
         action="store_true",
         help="plot quantized rows scored on different GPU types or batch sizes (their perplexities differ)",
     )
-    a = p.parse_args()
-    rows = load_results(a.results, allow_stub=a.allow_stub)
-    if not rows:
-        raise SystemExit("no results (stub rows are ignored unless --allow-stub)")
+    a = p.parse_args(argv)
+    # Grid rows only from final_joint_grid.jsonl, the table's source, so figures and table cite the same rows:
+    # other files reuse the method name joint_grid for other experiments (final_env_sensitivity: batch sizes).
+    grid_rows, grid_paths = load_final(a.results_dir, [METHOD], a.allow_stub)
+    ref_rows, ref_paths = load_final(a.results_dir, [m for m, *_ in F1_ROWS], a.allow_stub)
+    run_rows, run_paths = load_final(a.results_dir, RUN_METHODS, a.allow_stub, required=False)
+    methods = search_rows(run_rows, F3_BUDGET)
+    key, grid_select, grid_show = pick_grid(grid_rows, a.env)
+    check_grid(grid_select)
+    check_grid(grid_show)
+    env = key[:3]
+    same_env = [r for r in ref_rows if row_env(r) == env]
+    refs = {
+        m: latest_row(same_env, method=m, split=SHOW) or latest(ref_rows, method=m, split=SHOW)
+        for m, *_ in F1_ROWS
+    }
+    randoms = random_rows(grid_rows, env, best_cells(grid_select, F3_BUDGET)["joint"])
+    plotted = [*refs.values(), *grid_select.values(), *grid_show.values(), *randoms, *methods]
     if not a.allow_mixed_env:
         try:
-            assert_one_environment(rows)
+            assert_one_environment(plotted)
         except ValueError as e:
             raise SystemExit(f"{e}. Re-run them in one session, or pass --allow-mixed-env and say so.") from e
+    warn_uncommitted([*grid_paths, *ref_paths, *run_paths])
     Path(a.out).mkdir(parents=True, exist_ok=True)
-    stub = any(r["evaluator"] == "stub" for r in rows)
-    suffix = "_STUB" if stub else ""
-    for b in sorted({r["budget_frac"] for r in rows}):
-        pareto(rows, b, f"{a.out}/pareto_{int(b * 100)}pct{suffix}.png", stub)
+    note = f"1 calibration draw (1 seed), {env[0]}."  # check_grid: exactly one draw
+    spread, noise = noise_spread(grid_rows, key)
+    log = []
+    f1_precision(refs, env, a.out, log)
+    f2_joint_grid(grid_select, grid_show, spread, note, a.out, log)
+    for r in noise:
+        log.append(
+            ("F2", f"noise-floor w {pct(r['config']['meta']['weight_frac'])}", SELECT, r["ppl"], r["run_id"])
+        )
+    f3_methods(refs, grid_select, grid_show, randoms, methods, note, a.out, log)
+    f4_accounting(grid_select, grid_show, note, a.out, log)
+    k = POSTER_W / FIG_W
+    print(
+        f"placed {POSTER_W:.1f} in wide: x{k:.2f}; title {TITLE * k:.1f} pt, main {MAIN * k:.1f}, "
+        f"small {SMALL * k:.1f}"
+    )
+    print(f"\n{'fig':4} {'what':48} {'split':10} {'ppl':>9}  run_id")
+    for fig, what, split, ppl, run_id in log:
+        print(f"{fig:4} {what:48} {split:10} {ppl:>9.3f}  {run_id}")
+    return log
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 import platform
 from pathlib import Path
 
-from ..results import load_results
+from ..results import latest_row, load_results
 from .perplexity import SEQ_LEN
 
 
@@ -13,8 +13,7 @@ def out_path(method: str) -> str:
 
 def fp16_reference(split: str) -> dict | None:
     """Latest committed fp16 row for `split` (the file is append-only), or None."""
-    rows = [r for r in load_results(out_path("fp16")) if r["method"] == "fp16" and r["split"] == split]
-    return max(rows, key=lambda r: r["timestamp"]) if rows else None
+    return latest_row(load_results(out_path("fp16")), method="fp16", split=split)
 
 
 def assert_same_tokens(ref: dict, res, split: str) -> None:
@@ -51,6 +50,12 @@ def model_revision(hf_id: str) -> str | None:
         return None
 
 
+def row_env(r: dict) -> tuple:
+    """(GPU, batch size, torch version) a row was scored with: rows are comparable only within one."""
+    m = r.get("config", {}).get("meta", {})
+    return (m.get("gpu"), m.get("batch_size"), m.get("torch"))
+
+
 COMPARABLE_ANYWHERE = ("fp16", "fp16_sanity")  # unquantized: no 4-bit rounding to amplify numeric differences
 
 
@@ -65,14 +70,12 @@ def assert_one_environment(rows: list[dict]) -> None:
     for r in rows:
         if r.get("evaluator") == "stub" or r.get("method") in COMPARABLE_ANYWHERE:
             continue
-        meta = r.get("config", {}).get("meta", {})
-        if not meta.get("gpu"):
+        env = row_env(r)
+        if not env[0]:
             raise ValueError(
                 f"row {r.get('run_id', '?')} ({r.get('method')}) does not record the GPU it was scored on"
             )
-        envs.setdefault((meta["gpu"], meta.get("batch_size"), meta.get("torch")), []).append(
-            r.get("run_id", "?")
-        )
+        envs.setdefault(env, []).append(r.get("run_id", "?"))
     if len(envs) > 1:
         seen = "; ".join(
             f"{gpu}, batch {bs}, torch {tv}: {len(ids)} rows (e.g. {ids[0]})"

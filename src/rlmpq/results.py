@@ -1,4 +1,4 @@
-"""One JSON line per evaluated configuration. C's figures read only this file."""
+"""One JSON line per evaluated config (search runs here; committed results: results/final_*.jsonl)."""
 
 from __future__ import annotations
 
@@ -42,14 +42,28 @@ def _git_sha() -> str:
         sha = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL, text=True
         ).strip()
-        changed = subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":!results"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        ).strip()
-        return sha + ("-dirty" if changed else "")
+        return sha + ("-dirty" if git_dirty(".", ":!results", untracked=False) else "")
     except Exception:
         return "unknown"
+
+
+def git_dirty(*pathspec: str, untracked: bool = True) -> str:
+    """`git status --porcelain` for `pathspec`: empty when it matches the last commit. Raises without git."""
+    flags = [] if untracked else ["--untracked-files=no"]
+    cmd = ["git", "status", "--porcelain", *flags, "--", *pathspec]
+    return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True).strip()
+
+
+def latest_row(rows: list[dict], **match) -> dict | None:
+    """The latest row whose fields equal `match` (e.g. method=..., split=...), or None. Result files are
+    append-only, so a re-run supersedes an older row; on equal timestamps the row later in `rows` wins."""
+    best = None
+    for r in rows:
+        if all(r.get(k) == v for k, v in match.items()) and (
+            best is None or r["timestamp"] >= best["timestamp"]
+        ):
+            best = r
+    return best
 
 
 def log_result(rec: RunRecord, path: str | Path = DEFAULT_PATH) -> None:

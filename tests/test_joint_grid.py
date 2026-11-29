@@ -10,6 +10,7 @@ import pytest
 
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.evaluator import EvalResult
+from rlmpq.joint_grid import cost_bytes
 from rlmpq.memory import exception_bytes
 from rlmpq.results import load_results
 
@@ -148,15 +149,14 @@ def test_controls_use_other_scores_and_are_reported_next_to_the_awq_cell(tmp_pat
 
 
 def test_recosting_matches_memory_py_at_its_own_accounting_and_shrinks_when_inputs_are_shared():
-    mod = _script()
     for w, a in ((0.0, 0.02), (0.005, 0.01), (0.04, 0.04)):
         cfg = QuantConfig.uniform(0.0, weight_frac=w, act_frac=a)
-        assert mod.cost_bytes(w, a, 512, shared=False) == exception_bytes(cfg)
-        assert mod.cost_bytes(w, a, 1024, shared=False) > exception_bytes(cfg)
-        assert mod.cost_bytes(w, a, 512, shared=True) < exception_bytes(cfg)
+        assert cost_bytes(w, a, 512, shared=False) == exception_bytes(cfg)
+        assert cost_bytes(w, a, 1024, shared=False) > exception_bytes(cfg)
+        assert cost_bytes(w, a, 512, shared=True) < exception_bytes(cfg)
     # shared: residual (q/k/v), o_proj, MLP input (gate/up) and down_proj inputs stored once each
     per_token = (3 * round(0.01 * 2048) + round(0.01 * 5632)) * 6
-    assert mod.cost_bytes(0.0, 0.01, 512, shared=True) == TINYLLAMA.n_layers * per_token * 512
+    assert cost_bytes(0.0, 0.01, 512, shared=True) == TINYLLAMA.n_layers * per_token * 512
 
 
 def test_committed_rows_table_and_cross_check():

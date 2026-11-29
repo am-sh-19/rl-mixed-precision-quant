@@ -1,6 +1,5 @@
 """Row provenance helpers and the figure script's environment guard (torch-free: runs in both CI jobs)."""
 
-import importlib.util
 import json
 import sys
 import types
@@ -104,26 +103,3 @@ def test_model_revision_is_the_snapshot_folder_and_none_when_unknown(tmp_path, m
     )
     assert model_revision("org/name") == "abc123"
     assert model_revision("org/not-cached") is None
-
-
-def _figures():
-    spec = importlib.util.spec_from_file_location("make_figures", ROOT / "scripts" / "make_figures.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_make_figures_refuses_rows_from_two_environments_unless_told(tmp_path, monkeypatch):
-    pytest.importorskip("matplotlib")
-    mod = _figures()
-    rows = [_row("static", "Tesla T4", 8), _row("random", "NVIDIA L4", 8, run_id="x")]
-    path = tmp_path / "runs.jsonl"
-    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
-    argv = ["make_figures.py", "--results", str(path), "--out", str(tmp_path / "figs")]
-    monkeypatch.setattr(sys, "argv", argv)
-    with pytest.raises(SystemExit, match="2 evaluation environments"):
-        mod.main()
-    assert not (tmp_path / "figs").exists()
-    monkeypatch.setattr(sys, "argv", argv + ["--allow-mixed-env"])
-    mod.main()
-    assert (tmp_path / "figs" / "pareto_5pct.png").exists()

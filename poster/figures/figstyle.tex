@@ -1,0 +1,26 @@
+% Shared style for the C5 method figures (fig_exception_paths.tex, fig_rl_loop.tex).
+% \input after \documentclass. Sized for the poster: figures are ~17.5-18 cm wide at natural size and
+% placed at 0.96\linewidth (~35 cm), a ~2x scale, so \main (20 pt) matches the poster body text and
+% \nfont (14 pt) is >= 70% of it.
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}   % the poster sets Latin Modern Sans; match it
+\usepackage{sansmath}
+\renewcommand{\familydefault}{\sfdefault}
+\usetikzlibrary{decorations.pathreplacing,arrows.meta,calc}
+
+\definecolor{ink}{HTML}{1F1F1F}
+\definecolor{body}{HTML}{4F4F4F}
+\definecolor{muted}{HTML}{8A8A8A}
+\definecolor{accent}{HTML}{E06C3B}
+\definecolor{tint}{HTML}{FBEDE6}
+\definecolor{panel}{HTML}{F6F6F4}
+
+\newcommand{\main}{\fontsize{20}{24}\selectfont}
+\newcommand{\nfont}{\fontsize{14}{17}\selectfont}
+
+\tikzset{
+  lbl/.style={text=ink, font=\main},
+  note/.style={text=body, font=\nfont, align=left},
+  title/.style={text=ink, font=\main\bfseries, anchor=base west},
+  arr/.style={-{Stealth[length=7pt]}, line width=1.1pt, color=body},
+}

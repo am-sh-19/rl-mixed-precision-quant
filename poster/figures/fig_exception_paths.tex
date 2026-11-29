@@ -1,0 +1,111 @@
+% Method figure 1 (task C5): one W4A4 linear layer with its two FP16 exception paths.
+% Grounded in src/rlmpq/quant/qlinear.py (QuantLinear.forward, weight_sidecar),
+% src/rlmpq/quant/fake_quant.py (quantize_weight_per_group, quantize_act_per_token, mode "exact")
+% and the A-3 / A-4 decisions in docs/WORKSTREAMS.md.
+% Shared fonts, colours and styles: figstyle.tex.
+% Build: tectonic fig_exception_paths.tex
+\documentclass[tikz,border=4pt]{standalone}
+\input{figstyle}
+\definecolor{qcell}{HTML}{CFCFCC}   % 4-bit values (muted family)
+\definecolor{qbar}{HTML}{A3A3A0}
+% this token's largest-|x| channels (the activation outliers), used for the bars and for x~
+\def\outs{(\i==5)||(\i==19)}
+
+\begin{document}
+\sansmath
+\begin{tikzpicture}[
+  font=\main,
+  tag/.style={text=muted, font=\nfont, anchor=base west},
+]
+% geometry: 24 input channels; groups of 4 cells stand for groups of 128
+\def\N{24}
+\def\cw{0.58}
+\def\xz{0.95}
+\pgfmathsetmacro{\xe}{\xz+\N*\cw}
+
+% ---------------- panels ----------------
+\fill[panel] (-0.25,7.85) rectangle (\xe+0.3,14.15);   % activation path
+\fill[panel] (-0.25,1.75) rectangle (\xe+0.3,7.55);    % weight path
+
+% ================= activation path (top) =================
+\node[title] (at) at (-0.05,13.45) {Activation path};
+\node[tag] at ($(at.base east)+(0.3,0)$) {runtime memory, per token};
+% legend (outside the panels, top right)
+\fill[qcell] (\xe+0.55,13.42) rectangle ++(0.42,0.42);
+\node[note, anchor=base west] at (\xe+1.05,13.5) {4-bit};
+\fill[accent] (\xe+0.55,12.72) rectangle ++(0.42,0.42);
+\node[note, anchor=base west] at (\xe+1.05,12.8) {FP16};
+
+% signed token values; channels 5 and 19 are this token's largest |x|
+\def\vals{0.34,-0.22,0.48,-0.4,0.19,1.75,-0.28,0.43,-0.13,0.3,-0.5,0.23,0.38,-0.33,0.16,-0.44,0.27,0.41,-0.2,-1.3,0.35,-0.25,0.13,-0.38}
+\def\ybase{10.95}
+\def\smax{0.5}  % max |x| over the inliers = the 4-bit scale
+\node[lbl, anchor=east] at (\xz-0.1,\ybase) {$x$};
+\draw[muted, line width=0.6pt] (\xz,\ybase) -- (\xe,\ybase);
+\foreach \v [count=\i from 0] in \vals {
+  \pgfmathsetmacro{\xc}{\xz+(\i+0.5)*\cw}
+  \pgfmathtruncatemacro{\isout}{\outs}
+  \ifnum\isout=1
+    \fill[accent] (\xc-0.18,\ybase) rectangle (\xc+0.18,\ybase+\v);
+  \else
+    \fill[qbar] (\xc-0.18,\ybase) rectangle (\xc+0.18,\ybase+\v);
+  \fi
+}
+\draw[muted, dashed, line width=0.9pt] (\xz,\ybase+\smax) -- (\xe,\ybase+\smax);
+\draw[muted, dashed, line width=0.9pt] (\xz,\ybase-\smax) -- (\xe,\ybase-\smax);
+\node[note, anchor=south east, text=muted, inner sep=1pt] at (\xe,\ybase+\smax+0.06) {4-bit scale: inliers only};
+% outlier callout
+\node[note, anchor=west] (oc) at (\xz+6.35*\cw,\ybase+1.55) {top \texttt{act\_frac} by $|x|$: exact FP16};
+\draw[accent, line width=0.9pt] (oc.west) -- (\xz+5.5*\cw+0.2,\ybase+1.55);
+
+% merged input
+\def\ym{8.85}
+\node[lbl, anchor=east] at (\xz-0.1,\ym+0.5*\cw) {$\tilde{x}$};
+\foreach \i in {0,...,23} {
+  \pgfmathtruncatemacro{\isout}{\outs}
+  \ifnum\isout=1 \def\fc{accent}\else\def\fc{qcell}\fi
+  \fill[\fc, draw=panel, line width=1pt] (\xz+\i*\cw,\ym) rectangle ++(\cw,\cw);
+}
+\node[lbl, anchor=north east] at (\xe,\ym-0.08) {$\tilde{x} = Q_4(x_{\mathrm{in}}) + x_{\mathrm{out}}$};
+
+% ================= weight path (bottom) =================
+\node[title] (wt) at (-0.05,6.85) {Weight path};
+\node[tag] at ($(wt.base east)+(0.3,0)$) {static, stored once};
+
+\def\yw{3.3}
+\def\R{5}
+\node[lbl, anchor=east] at (\xz-0.1,\yw+0.5*\R*\cw) {$W$};
+\foreach \i in {0,...,23} {
+  \pgfmathtruncatemacro{\isprot}{(\i==9)||(\i==14)}
+  \ifnum\isprot=1 \def\fc{accent}\else\def\fc{qcell}\fi
+  \foreach \r in {1,...,\R} {
+    \fill[\fc, draw=panel, line width=1pt] (\xz+\i*\cw,\yw+\R*\cw-\r*\cw) rectangle ++(\cw,\cw);
+  }
+}
+% gutters between groups of 128
+\foreach \g in {1,...,5} {
+  \fill[panel] (\xz+4*\g*\cw-0.06,\yw-0.02) rectangle (\xz+4*\g*\cw+0.06,\yw+\R*\cw+0.02);
+}
+% group brace (above the last group)
+\draw[decorate, decoration={brace, amplitude=5pt}, body, line width=0.9pt]
+  (\xz+20*\cw+0.08,\yw+\R*\cw+0.12) -- (\xe-0.03,\yw+\R*\cw+0.12);
+\node[note, anchor=base east] at (\xe,\yw+\R*\cw+0.5) {group of 128: 4-bit};
+% protected columns callout
+\draw[accent, line width=0.9pt] (\xz+9.5*\cw,\yw-0.05) -- (\xz+9.5*\cw,\yw-0.3) -- (\xz+14.5*\cw,\yw-0.3) -- (\xz+14.5*\cw,\yw-0.05);
+\node[note, anchor=north, align=center] at (\xz+12*\cw,\yw-0.38)
+  {top \texttt{weight\_frac} channels: exact FP16\\[-1pt]{\color{muted}activation-aware score; out of group scale}};
+
+% output vector, right of W
+\pgfmathsetmacro{\xy}{\xe+1.25}
+\foreach \r in {1,...,\R} {
+  \fill[ink!55, draw=white, line width=1pt] (\xy,\yw+\R*\cw-\r*\cw) rectangle ++(\cw,\cw);
+}
+\draw[arr] (\xe+0.4,\yw+0.5*\R*\cw) -- (\xy-0.12,\yw+0.5*\R*\cw);
+\node[lbl, anchor=south] at (\xy+0.5*\cw,\yw+\R*\cw+0.05) {$y$};
+
+% ================= merge: one matmul (below the panels) =================
+\node[lbl, anchor=base west] at (-0.05,0.85)
+  {$y = \tilde{x}\,W^{\top} = Q_4(x_{\mathrm{in}})\,W^{\top} + x_{\mathrm{out}}\,W^{\top}$};
+\node[note, anchor=base west] at (-0.05,0.15) {one matmul on the merged input};
+\end{tikzpicture}
+\end{document}

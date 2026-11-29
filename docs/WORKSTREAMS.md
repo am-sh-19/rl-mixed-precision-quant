@@ -123,6 +123,8 @@ Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs ch
 | B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | _unclaimed_ | Real rows in `runs.jsonl` | Mon 11/30 |
 | B7 | Ablations: RL weights-only, RL activations-only | _unclaimed_ | After poster | Dec 4-10 |
 
+Rows meant for the poster go in `results/final_<method>.jsonl`, committed (`make_figures.py` never reads the gitignored `runs.jsonl`).
+
 Decisions: **B-1** one action per block vs per linear, **B-2** latency weight in the reward, **B-3** definition of static saliency.
 
 ## Block C: Evaluation and poster
@@ -132,13 +134,13 @@ Decisions: **B-1** one action per block vs per linear, **B-2** latency weight in
 | C1 | Poster build (`poster/poster.tex`), fill motivation, method text, experimental design from the proposal | _unclaimed_ | Compiles to PDF with literal placeholders where results go | Fri 11/27 |
 | C2 | HellaSwag via lm-eval-harness (`eval/hellaswag.py`) | _unclaimed_ | FP16 HellaSwag logged | Sun 11/29 |
 | C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | _unclaimed_ | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
-| C4 | Figures (`scripts/make_figures.py`) | _unclaimed_ | Main results figure from real rows | Mon 11/30 |
-| C5 | Method figures with A and B (two exception paths, RL loop) | _unclaimed_ | In the poster | Sat 11/28 |
+| C4 | Figures (`scripts/make_figures.py`) | Amar | Main results figure from real rows | Mon 11/30 |
+| C5 | Method figures with A and B (two exception paths, RL loop) | Amar | In the poster | Sat 11/28 |
 | C6 | Content freeze, export PDF, submit to Canvas | _unclaimed_ | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
 
-Reference rows for C4: FP16 and uniform W4A4 live in `results/final_fp16.jsonl` and `results/final_uniform_w4a4.jsonl`, with `budget_frac=0.0` (budget-independent). `make_figures.py` reads one file (`runs.jsonl`), builds one figure per distinct `budget_frac` (it would emit a stray `pareto_0pct`), and draws the first `is_final` `uniform_w4a4` row. Make it read the final files, skip budget 0 when enumerating figures, and pick reference rows by split (fp16 is final on `test`, uniform_w4a4 on `val` until its test row is scored).
+Reference rows for C4: `make_figures.py` takes the joint grid only from `results/final_joint_grid.jsonl`, the file `run_joint_grid.py --table` reads, so figures and table cite the same run_ids (other files reuse the method name `joint_grid` for other experiments, e.g. the batch-size rows in `final_env_sensitivity.jsonl`). It plots the one (GPU, batch size, torch, calibration draw) block there with all 25 cells on val_subset and val (`--env` picks one if several qualify). FP16 and uniform rows come from `final_fp16.jsonl` and `final_uniform_{w4a16,w16a4,w4a4}.jsonl`, from the grid's environment when they have it. F3 adds the seeded random-channel control (`joint_grid_random_layer`) at the uniform joint cell, and final rows of `static`, `random` and `rl_*` at the 5% budget on val from committed `results/final_<method>.jsonl` files (none yet); `runs.jsonl` is never read. Where a file repeats a configuration the latest row by timestamp wins (`results.latest_row`). Every perplexity shown is WikiText-2 val; every grid cell is chosen on val_subset (best feasible under `memory.budget_bytes`), then its val value is shown (val_subset is part of val, so it is not held out). A stub row in any file read stops the script unless `--allow-stub` (output watermarked and suffixed `_STUB`). Quantized rows must come from one (GPU, batch size, torch) environment unless `--allow-mixed-env`. The script prints every plotted number with its run_id.
 
-Figure note for C4: every method spends close to the full budget, so a scatter of ppl vs exception memory collapses into one column (the stub run shows it). The main figure should be a dot plot of ppl by method at each budget, with uniform W4A4 and FP16 as reference lines.
+Figure note for C4: four figures in `poster/figures/` (PDF and 200 dpi PNG): F1 `f1_precision_2x2` (FP16, W4A16, W16A4, W4A4 on a log axis), F2 `f2_joint_grid` (5x5 val perplexity heatmap with the 5% and 10% budget frontiers and the best feasible cell per budget outlined), F3 `f3_methods_5pct` (best feasible weight-only, activation-only and joint cell at 5%, FP16 and W4A4 as reference lines, search methods from `runs.jsonl` added when they exist), F4 `f4_accounting` (joint vs activation-only gap at 256 to 2048 reference tokens, per-linear vs shared-inputs accounting, both budgets). Cell selection and byte re-costing come from `rlmpq.joint_grid`, the same code `run_joint_grid.py --table` uses, and a test checks F4 against the table.
 
 ## Timeline
 

@@ -58,7 +58,7 @@ Rounding every weight and activation to 4 bits (W4A4) shrinks TinyLlama's linear
 We report the quality, memory and speed trade-off. We do not claim a new state-of-the-art quantizer.
 
 \hd{Two FP16 exception paths}
-\phfig{FIGURE (A + C): one linear layer. 4-bit main path, FP16 weight-channel sidecar, FP16 activation-outlier residual}{16cm}
+\includegraphics[width=0.96\linewidth]{figures/fig_exception_paths.pdf}
 
 \begin{itemize}
 \item \textbf{Weight path (static):} the top \texttt{weight\_frac} input channels by calibration salience are stored and multiplied in FP16.
@@ -69,7 +69,7 @@ We report the quality, memory and speed trade-off. We do not claim a new state-o
 % ---------------- Column 2: method and experimental design ----------------
 \begin{column}{0.30\paperwidth}
 \hd{RL allocation}
-\phfig{FIGURE (B + C): policy visits blocks 1..22, picks (weight\_frac, act\_frac), budget shrinks; reward after block 22}{14cm}
+\includegraphics[width=0.96\linewidth]{figures/fig_rl_loop.pdf}
 
 \begin{itemize}
 \item \textbf{State:} block index, weight and activation salience, previous action, remaining budget.
@@ -115,7 +115,7 @@ RL, activations only & ablation \\
 \begin{column}{0.30\paperwidth}
 \hd{Early results}
 \headline{\color{accent}[HEADLINE FROM REAL DATA, e.g. ``W4A4 triples perplexity; a 5\% FP16 budget recovers X\%'']}
-\phfig{FIGURE (C4): perplexity by method at 5\% budget, dot plot, FP16 and W4A4 reference lines}{20cm}
+\includegraphics[width=0.96\linewidth]{figures/f3_methods_5pct.pdf}
 
 \vspace{0.6em}
 \begin{tabular}{@{}lrr@{}}

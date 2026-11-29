@@ -31,31 +31,29 @@ from pathlib import Path
 
 from rlmpq.calib.salience import INDEX_PATH, SCORES_PATH
 from rlmpq.config import ACT_FRAC_GRID, BUDGETS, TINYLLAMA, WEIGHT_FRAC_GRID, QuantConfig
-from rlmpq.eval.provenance import fp16_reference
+from rlmpq.eval.provenance import fp16_reference, row_env
 from rlmpq.evaluator import SPLITS, get_evaluator
-from rlmpq.memory import FP16_BYTES, INDEX_BYTES, REF_TOKENS, budget_bytes
+from rlmpq.joint_grid import (
+    METHOD,
+    MIB,
+    RECOST_TOKENS,
+    best_cells,
+    blocks,
+    grid_cells,
+)
+from rlmpq.memory import REF_TOKENS, budget_bytes
 from rlmpq.results import RunRecord, load_results, log_result
 
 NON_TEST_SPLITS = [s for s in SPLITS if s != "test"]
 DEFAULT_OUT = "results/final_joint_grid.jsonl"
-METHOD = "joint_grid"  # AWQ-style scores; controls are METHOD_wnorm and METHOD_random_layer
 NOISE_ACT = 0.01  # the noise-floor points sit in this activation column
 NOISE_WEIGHT_FRACS = (0.0102, 0.0104, 0.0106, 0.0108)  # next to weight_frac 0.01: one or two channels apart
 CONTROL_CELLS = ((0.005, 0.01), (0.005, 0.02))  # the best cells under the 5% and 10% budgets
 CONTROL_SCORES = ("wnorm", "random_layer")
-RECOST_TOKENS = (256, 512, 1024, 2048)
-SHARED_INPUTS = ({"q_proj", "k_proj", "v_proj"}, {"gate_proj", "up_proj"})  # linears reading one tensor
-MIB = 2**20
 
 
 def key(method, weight_frac, act_frac, seed, split, calib, env) -> tuple:
     return (method, weight_frac, act_frac, seed, split, calib, *env)
-
-
-def row_env(r: dict) -> tuple:
-    """(GPU, batch size, torch version) a row was scored with: rows are comparable only within one."""
-    m = r["config"]["meta"]
-    return (m.get("gpu"), m.get("batch_size"), m.get("torch"))
 
 
 def row_key(r: dict) -> tuple:
@@ -63,21 +61,6 @@ def row_key(r: dict) -> tuple:
     m = r["config"]["meta"]
     calib = m.get("calibration_ids_sha256")
     return key(r["method"], m["weight_frac"], m["act_frac"], m.get("seed"), r["split"], calib, row_env(r))
-
-
-def cost_bytes(weight_frac: float, act_frac: float, ref_tokens: int, shared: bool) -> float:
-    """memory.exception_bytes for a uniform config at another reference context, optionally storing the
-    outliers of a tensor that several linears read (q/k/v, gate/up) once instead of once per linear."""
-    total, seen = 0, set()
-    for lin in TINYLLAMA.linears:
-        total += round(weight_frac * lin.in_features) * (lin.out_features * FP16_BYTES + INDEX_BYTES)
-        group = next((i for i, names in enumerate(SHARED_INPUTS) if lin.name in names), None)
-        if shared and group is not None:
-            if group in seen:
-                continue
-            seen.add(group)
-        total += round(act_frac * lin.in_features) * ref_tokens * (FP16_BYTES + INDEX_BYTES)
-    return float(TINYLLAMA.n_layers * total)
 
 
 def committed_counterparts(split: str, root: str = "results") -> dict[tuple[float, float], dict]:
@@ -98,44 +81,24 @@ def committed_counterparts(split: str, root: str = "results") -> dict[tuple[floa
     return out
 
 
-def _blocks(rows: list[dict]) -> dict[tuple, list[dict]]:
-    """Rows grouped so that nothing incomparable shares a block: one per environment, and one per
-    calibration draw when several are present (rows without weight protection use no draw: in each)."""
-    by_env: dict[tuple, list[dict]] = defaultdict(list)
-    for r in sorted(rows, key=lambda r: r["timestamp"]):  # the latest row wins if a cell was re-run
-        by_env[row_env(r)].append(r)
-    out = {}
-    for env, rs in by_env.items():
-        draws = sorted({d for r in rs if (d := r["config"]["meta"].get("calibration_ids_sha256"))})
-        if len(draws) <= 1:
-            out[(*env, draws[0][:12] if draws else None)] = rs
-            continue
-        for d in draws:
-            out[(*env, d[:12])] = [
-                r for r in rs if r["config"]["meta"].get("calibration_ids_sha256") in (None, d)
-            ]
-    return out
-
-
 def _recost_lines(grid: dict) -> list[str]:
     lines = [
         "budget fit under other accounting (perplexities as measured; only the bytes are re-costed): "
         "best feasible cell vs best feasible activation-only cell, (weight_frac, act_frac) ppl"
     ]
+    ppl = {k: r["ppl"] for k, r in grid.items()}
     for shared in (False, True):
         for tokens in RECOST_TOKENS:
             parts = []
             for b in BUDGETS:
-                cap = budget_bytes(TINYLLAMA, b)
-                ok = {k: r["ppl"] for k, r in grid.items() if cost_bytes(*k, tokens, shared) <= cap}
-                act = {k: p for k, p in ok.items() if k[0] == 0 and k[1] > 0}
-                if not ok or not act:
+                cells = best_cells(grid, b, tokens, shared)
+                best, best_act = cells["any"], cells["activation-only"]
+                if best is None or best_act is None:
                     parts.append(f"{b:.0%}: no activation-only cell fits")
                     continue
-                best, best_act = min(ok, key=ok.get), min(act, key=act.get)
-                gap = (act[best_act] - ok[best]) / act[best_act]
+                gap = (ppl[best_act] - ppl[best]) / ppl[best_act]
                 winner = "activation-only is best" if best == best_act else f"joint {gap:.2%} lower"
-                parts.append(f"{b:.0%}: {best} {ok[best]:.3f} vs {best_act} {act[best_act]:.3f}, {winner}")
+                parts.append(f"{b:.0%}: {best} {ppl[best]:.3f} vs {best_act} {ppl[best_act]:.3f}, {winner}")
             mark = " (the accounting in memory.py)" if not shared and tokens == REF_TOKENS else ""
             name = "shared inputs once" if shared else "per linear"
             lines.append(f"  {name:18} {tokens:>5} tokens{mark}: " + "; ".join(parts))
@@ -149,20 +112,16 @@ def table_lines(rows: list[dict], split: str, root: str = "results") -> list[str
     rows = [r for r in rows if r["split"] == split and r["method"].startswith(METHOD)]
     if not any(r["method"] == METHOD for r in rows):
         return [f"no {METHOD} rows for split {split}"]
-    blocks = _blocks(rows)
+    groups = blocks(rows)
     budgets = [budget_bytes(TINYLLAMA, f) / MIB for f in BUDGETS]
     lines = []
-    if len(blocks) > 1:
+    if len(groups) > 1:
         lines.append(
-            f"WARNING: {len(blocks)} environments or calibration draws. Never compare across blocks."
+            f"WARNING: {len(groups)} environments or calibration draws. Never compare across blocks."
         )
     grids = {}
-    for (gpu, batch, torch_v, draw), rs in blocks.items():
-        cells = {}
-        for r in rs:
-            if r["method"] == METHOD:
-                cells[(r["config"]["meta"]["weight_frac"], r["config"]["meta"]["act_frac"])] = r
-        grid = {k: r for k, r in cells.items() if not r["config"]["meta"].get("noise_point")}
+    for (gpu, batch, torch_v, draw), rs in groups.items():
+        cells, grid = grid_cells(rs, split, noise=True), grid_cells(rs, split)
         grids[(gpu, batch, torch_v, draw)] = grid
         wfs, afs = sorted({w for w, _ in grid}), sorted({a for _, a in grid})
         lines.append(

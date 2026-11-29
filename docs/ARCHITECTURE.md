@@ -25,7 +25,8 @@ flowchart LR
     end
 
     subgraph C["C: Evaluation and poster"]
-        LOG[("results/runs.jsonl")] --> FIG["scripts/make_figures.py"]
+        LOG[("results/runs.jsonl")] -. "committed rows" .-> FINAL
+        FINAL[("results/final_*.jsonl")] --> FIG["scripts/make_figures.py"]
         HS["eval/hellaswag.py"] --> LOG
         SYS["eval/systems.py<br/>latency, tokens/s, peak mem"] --> LOG
         FIG --> POSTER["poster/poster.tex -> PDF"]
@@ -51,6 +52,7 @@ flowchart LR
 | `memory.py` | A | Bytes per allocation; the budget is enforced with these numbers | Done, decision A-2 open |
 | `evaluator.py` | all | `Evaluator` protocol; `StubEvaluator` (synthetic); `get_evaluator`, which imports the real `eval/torch_evaluator.py` lazily | Done (A5) |
 | `results.py` | C | `RunRecord` schema, `runs.jsonl` append/load, stub filter | Done |
+| `joint_grid.py` | A, C | Joint-grid helpers shared by `run_joint_grid.py --table` and `make_figures.py`: `blocks` (rows grouped by environment and calibration draw), `grid_cells` (latest row per cell per split, via `results.latest_row`), byte re-costing at other contexts / shared inputs (`cost_bytes`), `best_feasible` / `best_cells` under a budget | Done |
 | `quant/` | A | W4A4 fake quant, `QuantLinear`, FP16 weight-channel sidecar (+ `channels.py` selection), per-token FP16 activation outliers | A2, A3 and A4 done; `apply_config` (A5) builds a per-layer quantized copy of the cached FP16 model; `apply_uniform_quant` is the uniform special case |
 | `calib/` | A | C4 calibration windows (recipe + hash committed, no text), per-channel AWQ-style scores, activation-outlier evidence, per-layer `SalienceStats` | A6 done; artifacts committed (`results/calib_c4_index.json`, `channel_scores_tinyllama.npz`, `salience_tinyllama.json`, `act_outliers_tinyllama.json`) |
 | `eval/perplexity.py` | A | WikiText-2 ppl on val_subset (first 64 windows) / val / test; 512-token windows, token-weighted | Done (A1): FP16 rows in `results/final_fp16.jsonl`; val_subset size is provisional (A-4) |
@@ -69,7 +71,7 @@ flowchart LR
 | `scripts/run_act_path.py` | A | A4 sweep: uniform `act_frac` in every layer (per-token top-k by |x| vs a per-linear-seeded random control, plus the `scale_only`, `exact_only` and `static` mechanism controls) under w16a4, w4a4 and w4a4 + 0.5% AWQ weight protection; determinism check, byte check against `memory.py`, calibration-keyed resume; diagnostics only | A4 done: first 62 rows committed; per-layer random seeds and the three controls to run |
 | `scripts/act_path_table.py` | A | Prints the A4 rows with perplexity, bytes at `REF_TOKENS` and longer contexts, budget fit and run_ids (torch-free); every quoted A4 number comes from it | A4 |
 | `scripts/run_joint_grid.py` | A | A3 joint grid: uniform `(weight_frac, act_frac)` over `WEIGHT_FRAC_GRID` x `ACT_FRAC_GRID` through `TorchEvaluator` (A6 scores, top-k activations), plus weight fractions 0.0102-0.0108 at `act_frac` 0.01 as a noise floor; `--controls` scores weight-norm and seeded random channel selection at the two best cells; rows in `results/final_joint_grid.jsonl` carry the evaluator's environment and the resume key includes it; `--table` prints one block per environment: the grid, the weight trend per activation column, the budget fit re-costed at other contexts and with shared inputs, the controls, and a cross-check against the earlier sweeps' rows (torch-free); diagnostics only | A3 done: 103 rows (T4) in `results/final_joint_grid.jsonl`, 8 batch-size rows in `results/final_env_sensitivity.jsonl`; L4 rows for the GPU-type effect still to run |
-| `scripts/make_figures.py` | C | Figures from `runs.jsonl`; refuses stub rows unless `--allow-stub`, and quantized rows from more than one (GPU type, batch size, torch version) or with no GPU recorded unless `--allow-mixed-env` | Pareto done, dot plot is C4 |
+| `scripts/make_figures.py` | C | Poster figures F1-F4: the joint grid only from `results/final_joint_grid.jsonl` (the table's source; the one environment + calibration-draw block with all cells on both splits, `--env` to choose), reference rows from `final_fp16` / `final_uniform_*` in the same environment, the random-channel control at F3's joint cell, and final `static`/`random`/`rl_*` rows from committed `results/final_<method>.jsonl` at the first budget (never `runs.jsonl`); latest row per configuration, cells chosen on val_subset and shown on val; prints every plotted number with its run_id; refuses stub rows unless `--allow-stub`, and quantized rows from more than one (GPU type, batch size, torch version) or with no GPU recorded unless `--allow-mixed-env` | C4 done |
 
 ## Data splits
 
