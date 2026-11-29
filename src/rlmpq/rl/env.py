@@ -1,16 +1,19 @@
 """RL environment (owner: B). Visits decoder blocks in order; one discrete action per block.
 
-State (7 floats): layer position, layer size, weight salience, activation salience,
-previous weight frac, previous act frac, remaining budget fraction.
+State (7 floats): layer position, normalized remaining budget pace, log1p weight
+salience, log1p activation salience, previous weight frac, previous act frac,
+remaining budget fraction.
 Action: index into WEIGHT_FRAC_GRID x ACT_FRAC_GRID.
-Infeasible actions are clipped to the costliest feasible action that does not
-exceed the chosen fractions (AMC-style), and `action_masks()` is exposed for
-MaskablePPO. Reward arrives only at the last block.
+Infeasible actions (and out-of-mode actions when mode != "joint") are clipped to the
+costliest feasible in-mode action that does not exceed the chosen fractions
+(AMC-style), and `action_masks()` is exposed for MaskablePPO. Reward arrives only
+at the last block.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import gymnasium as gym
 import numpy as np
@@ -20,14 +23,15 @@ from ..evaluator import EvalResult, Evaluator
 from ..memory import budget_bytes, layer_exception_bytes
 
 ACTIONS: list[tuple[float, float]] = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
+_VALID_MODES = ("joint", "weight_only", "act_only")
 
 
 def reward_fn(
-    res: EvalResult, ref_ppl: float, ref_latency_ms: float | None, latency_weight: float = 0.1
+    res: EvalResult, ref_ppl: float, ref_latency_ms: float | None, latency_weight: float = 0.0
 ) -> float:
     """Higher is better. log-ppl improvement over uniform W4A4, minus a latency penalty.
 
-    DECISION B-2 (B to tune): latency_weight. Set to 0 if latency is noisy on Colab.
+    DECISION B-2: latency_weight defaults to 0.0 because TorchEvaluator does not set latency_ms.
     """
     r = math.log(ref_ppl) - math.log(res.ppl)
     if latency_weight and res.latency_ms and ref_latency_ms:
@@ -38,18 +42,39 @@ def reward_fn(
 class AllocationEnv(gym.Env):
     metadata = {"render_modes": []}
 
-    def __init__(self, evaluator: Evaluator, budget_frac: float, latency_weight: float = 0.1):
+    def __init__(
+        self,
+        evaluator: Evaluator,
+        budget_frac: float,
+        latency_weight: float = 0.0,
+        mode: str = "joint",
+        ref_ppl: float | None = None,
+        on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+    ):
         super().__init__()
+        if mode not in _VALID_MODES:
+            raise ValueError(f"mode must be one of {_VALID_MODES}, got {mode!r}")
         self.ev = evaluator
         self.budget_frac = budget_frac
         self.latency_weight = latency_weight
+        self.mode = mode
+        self.on_eval = on_eval
         self.spec = QuantConfig.uniform(budget_frac).model
         self.budget = budget_bytes(self.spec, budget_frac)
         sal = evaluator.salience()
         self.w_sal, self.a_sal = np.asarray(sal.weight), np.asarray(sal.act)
         self.costs = np.array([layer_exception_bytes(self.spec, LayerAlloc(w, a)) for w, a in ACTIONS])
-        ref = evaluator.evaluate(QuantConfig.uniform(budget_frac), split="val_subset")
-        self.ref_ppl, self.ref_latency = ref.ppl, ref.latency_ms
+        if mode == "joint":
+            self._mode_mask = np.ones(len(ACTIONS), dtype=bool)
+        elif mode == "weight_only":
+            self._mode_mask = np.array([a == 0.0 for _, a in ACTIONS], dtype=bool)
+        else:
+            self._mode_mask = np.array([w == 0.0 for w, _ in ACTIONS], dtype=bool)
+        if ref_ppl is not None:
+            self.ref_ppl, self.ref_latency = float(ref_ppl), None
+        else:
+            ref = evaluator.evaluate(QuantConfig.uniform(budget_frac), split="val_subset")
+            self.ref_ppl, self.ref_latency = ref.ppl, ref.latency_ms
         self.action_space = gym.spaces.Discrete(len(ACTIONS))
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(7,), dtype=np.float32)
 
@@ -59,30 +84,30 @@ class AllocationEnv(gym.Env):
         prev = self.allocs[-1] if self.allocs else LayerAlloc()
         return np.array(
             [
-                l / (n - 1),
-                1.0,  # layer size; every TinyLlama block is identical, kept for other models
-                self.w_sal[l],
-                self.a_sal[l],
+                l / max(n - 1, 1),
+                min((self.remaining / max(n - l, 1)) / max(self.budget / n, 1.0), 5.0),
+                math.log1p(max(float(self.w_sal[l]), 0.0)),
+                math.log1p(max(float(self.a_sal[l]), 0.0)),
                 prev.weight_frac / max(WEIGHT_FRAC_GRID),
                 prev.act_frac / max(ACT_FRAC_GRID),
-                self.remaining / self.budget,
+                0.0 if self.budget <= 0 else self.remaining / self.budget,
             ],
             dtype=np.float32,
         )
 
     def action_masks(self) -> np.ndarray:
-        return self.costs <= self.remaining + 1e-6
+        return self._mode_mask & (self.costs <= self.remaining + 1e-6)
 
     def _clip(self, idx: int) -> int:
-        if self.costs[idx] <= self.remaining + 1e-6:
+        if self._mode_mask[idx] and self.costs[idx] <= self.remaining + 1e-6:
             return idx
         w0, a0 = ACTIONS[idx]
         ok = [
             i
             for i, (w, a) in enumerate(ACTIONS)
-            if w <= w0 and a <= a0 and self.costs[i] <= self.remaining + 1e-6
+            if self._mode_mask[i] and w <= w0 and a <= a0 and self.costs[i] <= self.remaining + 1e-6
         ]
-        return max(ok, key=lambda i: self.costs[i])  # (0, 0) costs 0, so ok is never empty
+        return max(ok, key=lambda i: self.costs[i])  # (0, 0) costs 0 and is always in-mode
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
@@ -99,5 +124,7 @@ class AllocationEnv(gym.Env):
             return self._obs(), 0.0, False, False, {}
         cfg = QuantConfig(self.budget_frac, list(self.allocs))
         res = self.ev.evaluate(cfg, split="val_subset")
+        if self.on_eval is not None:
+            self.on_eval(cfg, res)
         r = reward_fn(res, self.ref_ppl, self.ref_latency, self.latency_weight)
         return self._obs(), r, True, False, {"cfg": cfg, "result": res, "n_clipped": self.n_clipped}

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
+
 import numpy as np
 
 from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
-from ..evaluator import Evaluator, SalienceStats
+from ..evaluator import EvalResult, Evaluator, SalienceStats
 from ..memory import budget_bytes, layer_exception_bytes
 from ..rl.env import ACTIONS
 
@@ -15,12 +18,13 @@ def _cost(cfg_model, w: float, a: float) -> float:
 
 
 def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
-    """Greedy: repeatedly raise the layer/path with the highest salience per byte.
+    """Greedy: repeatedly raise the layer/path with the highest diminishing-returns value per byte.
 
-    Each step moves one layer one notch up the weight or activation grid. A
-    candidate's value is its salience times the notch's marginal fraction,
-    divided by the marginal bytes. Stops when nothing affordable remains.
-    DECISION B-3: this is our 'static saliency' definition. Write it on the poster.
+    Each step moves one layer one notch up the weight or activation grid.
+    DECISION B-3: candidate value uses concave diminishing-returns utility
+    ``du = log1p(grid[idx + 1] / 0.005) - log1p(grid[idx] / 0.005)`` so that
+    ``val = s * du / dc``, spreading budget across layers instead of saturating
+    a single high-salience path. Stops when nothing affordable remains.
     """
     spec = QuantConfig.uniform(budget_frac).model
     remaining = budget_bytes(spec, budget_frac)
@@ -41,7 +45,8 @@ def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
                 dc = _cost(spec, nw, na) - here
                 if dc > remaining or dc <= 0:
                     continue
-                val = s * (grid[idx + 1] - grid[idx]) / dc
+                du = math.log1p(grid[idx + 1] / 0.005) - math.log1p(grid[idx] / 0.005)
+                val = s * du / dc
                 if val > best_val:
                     best, best_val = (l, path, dc), val
         if best is None:
@@ -61,7 +66,7 @@ def random_valid(budget_frac: float, rng: np.random.Generator) -> QuantConfig:
     spec = QuantConfig.uniform(budget_frac).model
     remaining = budget_bytes(spec, budget_frac)
     costs = np.array([_cost(spec, w, a) for w, a in ACTIONS])
-    allocs: list[LayerAlloc | None] = [None] * spec.n_layers
+    allocs: list[LayerAlloc] = [LayerAlloc()] * spec.n_layers
     for l in rng.permutation(spec.n_layers):
         ok = np.flatnonzero(costs <= remaining + 1e-6)
         i = int(rng.choice(ok))
@@ -70,12 +75,33 @@ def random_valid(budget_frac: float, rng: np.random.Generator) -> QuantConfig:
     return QuantConfig(budget_frac, allocs, meta={"method": "random"})
 
 
-def random_search(ev: Evaluator, budget_frac: float, n: int, seed: int = 0):
+def random_search(
+    ev: Evaluator,
+    budget_frac: float,
+    n: int,
+    seed: int = 0,
+    on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+    unique: bool = True,
+) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
     """Evaluate n random valid configs on val_subset; return (best_cfg, best_result, all)."""
+    if n < 1:
+        raise ValueError(f"n must be >= 1, got {n}")
     rng = np.random.default_rng(seed)
-    trials = []
-    for _ in range(n):
+    trials: list[tuple[QuantConfig, EvalResult]] = []
+    seen: set[str] = set()
+    max_attempts = max(n * 20, 1000) if unique else n
+    for _ in range(max_attempts):
+        if len(trials) >= n:
+            break
         cfg = random_valid(budget_frac, rng)
-        trials.append((cfg, ev.evaluate(cfg, split="val_subset")))
+        if unique:
+            k = cfg.key()
+            if k in seen:
+                continue
+            seen.add(k)
+        res = ev.evaluate(cfg, split="val_subset")
+        trials.append((cfg, res))
+        if on_eval is not None:
+            on_eval(cfg, res)
     best = min(trials, key=lambda t: t[1].ppl)
     return best[0], best[1], trials

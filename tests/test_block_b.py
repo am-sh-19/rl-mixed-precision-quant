@@ -1,0 +1,577 @@
+"""Unit tests for Block B (RL env, baselines, controller, PPO loop; torch-free)."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from rlmpq.baselines.search import random_search, static_saliency
+from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
+from rlmpq.evaluator import EvalResult, SalienceStats, StubEvaluator
+from rlmpq.memory import budget_bytes, exception_bytes, is_feasible
+from rlmpq.results import load_results
+from rlmpq.rl.controller import CachedEvaluator, SearchController
+from rlmpq.rl.env import ACTIONS, AllocationEnv, reward_fn
+from rlmpq.rl.train_ppo import ppo_hyperparams, train
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class _FakeTorchEvaluator:
+    """Lightweight Evaluator with name='torch' for cache-signature tests (no torch import)."""
+
+    name = "torch"
+
+    def __init__(self, gpu: str, batch_size: int, torch_ver: str, calibration_sha: str, ppl: float = 12.0):
+        self.env = {"gpu": gpu, "torch": torch_ver}
+        self.batch_size = batch_size
+        self.calibration_sha = calibration_sha
+        self.ppl = ppl
+        self.calls = 0
+
+    def salience(self) -> SalienceStats:
+        return StubEvaluator().salience()
+
+    def evaluate(self, cfg: QuantConfig, split: str = "val_subset") -> EvalResult:
+        self.calls += 1
+        return EvalResult(
+            ppl=self.ppl,
+            exception_bytes=exception_bytes(cfg),
+            extra={
+                "gpu": self.env["gpu"],
+                "batch_size": self.batch_size,
+                "torch": self.env["torch"],
+                "calibration_ids_sha256": self.calibration_sha,
+            },
+        )
+
+
+class _FakeMasker:
+    """Minimal ActionMasker replacement wrapping an env and mask function."""
+
+    def __init__(self, env: AllocationEnv, mask_fn) -> None:
+        self.env = env
+        self._mask_fn = mask_fn
+
+    def reset(self, **kwargs):
+        return self.env.reset(**kwargs)
+
+    def step(self, action: int):
+        return self.env.step(action)
+
+    def action_masks(self) -> np.ndarray:
+        return self._mask_fn(self.env)
+
+    def __getattr__(self, name: str):
+        return getattr(self.env, name)
+
+
+class _FakePPO:
+    """Deterministic MaskablePPO stand-in for testing train_ppo without torch or sb3_contrib."""
+
+    def __init__(self, policy: str, env: _FakeMasker, seed: int = 0, **kwargs) -> None:
+        self.policy = policy
+        self.env = env
+        self.seed = seed
+        self.kwargs = kwargs
+        self._rng = np.random.default_rng(seed)
+
+    def save(self, path: str) -> None:
+        Path(path).write_text(json.dumps({"seed": self.seed, "bit_gen_state": self._rng.bit_generator.state}))
+
+    @classmethod
+    def load(cls, path: str, env: _FakeMasker) -> _FakePPO:
+        data = json.loads(Path(path).read_text())
+        model = cls("MlpPolicy", env, seed=int(data["seed"]))
+        model._rng.bit_generator.state = data["bit_gen_state"]
+        return model
+
+    def learn(self, total_timesteps: int, callback=None, reset_num_timesteps: bool = True) -> _FakePPO:
+        done = True
+        for _ in range(total_timesteps):
+            if done:
+                self.env.reset(seed=self.seed)
+                done = False
+            valid = np.flatnonzero(self.env.action_masks())
+            action = int(self._rng.choice(valid))
+            _, _, terminated, truncated, _ = self.env.step(action)
+            done = terminated or truncated
+            if callback is not None and not callback._on_step():
+                break
+        return self
+
+
+def test_default_latency_weight_and_reward_handles_none():
+    env = AllocationEnv(StubEvaluator(), 0.05, ref_ppl=20.0)
+    assert env.latency_weight == 0.0
+
+    res_none = EvalResult(ppl=10.0, exception_bytes=0.0, latency_ms=None)
+    r = reward_fn(res_none, ref_ppl=20.0, ref_latency_ms=40.0, latency_weight=0.5)
+    assert math.isclose(r, math.log(20.0) - math.log(10.0))
+
+    res_with_lat = EvalResult(ppl=10.0, exception_bytes=0.0, latency_ms=80.0)
+    assert math.isclose(reward_fn(res_with_lat, 20.0, 40.0), math.log(20.0) - math.log(10.0))
+    assert math.isclose(
+        reward_fn(res_with_lat, 20.0, 40.0, latency_weight=0.1),
+        math.log(20.0) - math.log(10.0) - 0.1,
+    )
+
+
+def test_action_masks_match_is_feasible_full_episode():
+    env = AllocationEnv(StubEvaluator(), 0.05, ref_ppl=20.0)
+    rng = np.random.default_rng(7)
+    env.reset(seed=7)
+    n = env.spec.n_layers
+    done = False
+    steps = 0
+    while not done:
+        mask = env.action_masks()
+        for idx, (w, a) in enumerate(ACTIONS):
+            tail = [LayerAlloc(0.0, 0.0)] * (n - len(env.allocs) - 1)
+            cfg = QuantConfig(env.budget_frac, list(env.allocs) + [LayerAlloc(w, a)] + tail)
+            assert bool(mask[idx]) == is_feasible(cfg)
+        valid = np.flatnonzero(mask)
+        assert len(valid) > 0
+        _, _, done, _, info = env.step(int(rng.choice(valid)))
+        steps += 1
+    assert steps == n
+    assert is_feasible(info["cfg"])
+
+
+def test_clip_returns_feasible_in_mode_and_bounded_action():
+    for mode in ("joint", "weight_only", "act_only"):
+        env = AllocationEnv(StubEvaluator(), 0.05, mode=mode, ref_ppl=20.0)
+        env.reset()
+        for remaining in (env.budget, env.budget * 0.05, 0.0):
+            env.remaining = remaining
+            for idx, (w0, a0) in enumerate(ACTIONS):
+                clipped = env._clip(idx)
+                wc, ac = ACTIONS[clipped]
+                assert wc <= w0 and ac <= a0
+                assert env._mode_mask[clipped]
+                assert env.costs[clipped] <= env.remaining + 1e-6
+                if mode == "weight_only":
+                    assert ac == 0.0
+                elif mode == "act_only":
+                    assert wc == 0.0
+                if env._mode_mask[idx] and env.costs[idx] <= env.remaining + 1e-6:
+                    assert clipped == idx
+                feasible_le = [
+                    i
+                    for i, (w, a) in enumerate(ACTIONS)
+                    if env._mode_mask[i] and w <= w0 and a <= a0 and env.costs[i] <= env.remaining + 1e-6
+                ]
+                assert env.costs[clipped] == max(env.costs[i] for i in feasible_le)
+
+
+def test_modes_and_invalid_mode():
+    with pytest.raises(ValueError, match="mode"):
+        AllocationEnv(StubEvaluator(), 0.05, mode="invalid_mode")
+
+    max_idx = ACTIONS.index((max(WEIGHT_FRAC_GRID), max(ACT_FRAC_GRID)))
+
+    w_env = AllocationEnv(StubEvaluator(), 0.05, mode="weight_only", ref_ppl=20.0)
+    w_env.reset()
+    w_mask = w_env.action_masks()
+    assert not any(w_mask[i] for i, (_, a) in enumerate(ACTIONS) if a > 0.0)
+    w_env.step(max_idx)
+    assert w_env.allocs[-1].act_frac == 0.0
+
+    a_env = AllocationEnv(StubEvaluator(), 0.05, mode="act_only", ref_ppl=20.0)
+    a_env.reset()
+    a_mask = a_env.action_masks()
+    assert not any(a_mask[i] for i, (w, _) in enumerate(ACTIONS) if w > 0.0)
+    a_env.step(max_idx)
+    assert a_env.allocs[-1].weight_frac == 0.0
+
+
+def test_ref_ppl_skips_init_eval_and_on_eval_fires_once_per_episode():
+    ev_no_ref = StubEvaluator()
+    AllocationEnv(ev_no_ref, 0.05)
+    assert ev_no_ref.calls == 1
+
+    ev = StubEvaluator()
+    seen: list[str] = []
+    env = AllocationEnv(ev, 0.05, ref_ppl=25.0, on_eval=lambda cfg, _res: seen.append(cfg.key()))
+    assert ev.calls == 0
+
+    for ep in range(2):
+        env.reset()
+        for step_i in range(env.spec.n_layers):
+            _, _, done, _, _ = env.step(0)
+            if step_i < env.spec.n_layers - 1:
+                assert not done
+                assert len(seen) == ep
+            else:
+                assert done
+                assert len(seen) == ep + 1
+    assert ev.calls == 2
+
+
+def test_obs_shape_finite_and_budget_pace_slot():
+    env = AllocationEnv(StubEvaluator(), 0.05, ref_ppl=20.0)
+    obs, _ = env.reset()
+    assert obs.shape == (7,)
+    assert obs.dtype == np.float32
+    assert np.all(np.isfinite(obs))
+    assert math.isclose(float(obs[1]), 1.0, rel_tol=1e-5)
+
+    obs_conserve, _, _, _, _ = env.step(0)
+    assert obs_conserve.shape == (7,)
+    assert np.all(np.isfinite(obs_conserve))
+    assert float(obs_conserve[1]) > 1.0
+
+    env.reset()
+    big_idx = ACTIONS.index((max(WEIGHT_FRAC_GRID), max(ACT_FRAC_GRID)))
+    obs_overspend, _, _, _, _ = env.step(big_idx)
+    assert obs_overspend.shape == (7,)
+    assert np.all(np.isfinite(obs_overspend))
+    assert float(obs_overspend[1]) < 1.0
+
+
+def test_static_saliency_real_salience_covers_all_22_layers():
+    sal = SalienceStats.load(REPO_ROOT / "results" / "salience_tinyllama.json")
+    for budget in (0.05, 0.10):
+        cfg = static_saliency(sal, budget)
+        assert is_feasible(cfg)
+        assert len(cfg.allocs) == 22
+        assert all(a.act_frac > 0 for a in cfg.allocs)
+        assert all(a.weight_frac > 0 for a in cfg.allocs)
+        assert exception_bytes(cfg) / budget_bytes(TINYLLAMA, budget) > 0.90
+
+
+def test_random_search_unique_callbacks_and_determinism():
+    ev1, ev2 = StubEvaluator(), StubEvaluator()
+    cb_keys: list[str] = []
+    best1, res1, trials1 = random_search(
+        ev1,
+        0.05,
+        n=10,
+        seed=42,
+        on_eval=lambda cfg, _res: cb_keys.append(cfg.key()),
+        unique=True,
+    )
+    assert len(trials1) == 10
+    assert len({c.key() for c, _ in trials1}) == 10
+    assert cb_keys == [c.key() for c, _ in trials1]
+    assert ev1.calls == 10
+    assert res1.ppl == min(r.ppl for _, r in trials1)
+
+    best2, res2, trials2 = random_search(ev2, 0.05, n=10, seed=42, unique=True)
+    assert [c.key() for c, _ in trials2] == [c.key() for c, _ in trials1]
+    assert [r.ppl for _, r in trials2] == [r.ppl for _, r in trials1]
+    assert best2.key() == best1.key() and res2.ppl == res1.ppl
+
+
+def test_cached_evaluator_disk_resume(tmp_path: Path):
+    cache_path = tmp_path / "cache.jsonl"
+    cfg = QuantConfig.uniform(0.05, weight_frac=0.005, act_frac=0.005)
+
+    ev1 = StubEvaluator()
+    ce1 = CachedEvaluator(ev1, cache_path=cache_path, method="random", seed=0)
+    r1 = ce1.evaluate(cfg, split="val_subset")
+    assert ev1.calls == 1 and ce1.fresh_evals == 1 and ce1.cache_hits == 0
+
+    ev2 = StubEvaluator()
+    ce2 = CachedEvaluator(ev2, cache_path=cache_path, method="random", seed=0)
+    r2 = ce2.evaluate(cfg, split="val_subset")
+    assert ev2.calls == 0 and ce2.fresh_evals == 0 and ce2.cache_hits == 1
+    assert r2.ppl == r1.ppl and r2.exception_bytes == r1.exception_bytes
+
+
+def test_cached_evaluator_signature_mismatch_not_hit(tmp_path: Path):
+    cache_path = tmp_path / "torch_cache.jsonl"
+    cfg = QuantConfig.uniform(0.05, weight_frac=0.005, act_frac=0.005)
+
+    base_ev = _FakeTorchEvaluator("Tesla T4", 8, "2.4.0", "calib_aaa", ppl=11.5)
+    ce_base = CachedEvaluator(base_ev, cache_path=cache_path, method="static", seed=0)
+    r_base = ce_base.evaluate(cfg, split="val_subset")
+    assert base_ev.calls == 1 and r_base.ppl == 11.5
+
+    for kwargs in (
+        {"gpu": "Tesla T4", "batch_size": 8, "torch_ver": "2.4.0", "calibration_sha": "calib_bbb"},
+        {"gpu": "NVIDIA L4", "batch_size": 8, "torch_ver": "2.4.0", "calibration_sha": "calib_aaa"},
+        {"gpu": "Tesla T4", "batch_size": 1, "torch_ver": "2.4.0", "calibration_sha": "calib_aaa"},
+    ):
+        mismatch_ev = _FakeTorchEvaluator(**kwargs, ppl=12.9)
+        ce_mis = CachedEvaluator(mismatch_ev, cache_path=cache_path, method="static", seed=0)
+        r_mis = ce_mis.evaluate(cfg, split="val_subset")
+        assert ce_mis.cache_hits == 0 and ce_mis.fresh_evals == 1 and mismatch_ev.calls == 1
+        assert r_mis.ppl == 12.9
+
+    match_ev = _FakeTorchEvaluator("Tesla T4", 8, "2.4.0", "calib_aaa", ppl=99.0)
+    ce_hit = CachedEvaluator(match_ev, cache_path=cache_path, method="static", seed=0)
+    r_hit = ce_hit.evaluate(cfg, split="val_subset")
+    assert ce_hit.cache_hits == 1 and ce_hit.fresh_evals == 0 and match_ev.calls == 0
+    assert r_hit.ppl == 11.5
+
+
+def test_cached_evaluator_retry_and_fatal_errors(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("rlmpq.rl.controller.time.sleep", lambda _: None)
+    cfg = QuantConfig.uniform(0.05, act_frac=0.005)
+
+    class _FlakyEvaluator:
+        name = "stub"
+
+        def __init__(self, errors: list[BaseException]) -> None:
+            self._errors = list(errors)
+            self.calls = 0
+
+        def salience(self) -> SalienceStats:
+            return StubEvaluator().salience()
+
+        def evaluate(self, c: QuantConfig, split: str = "val_subset") -> EvalResult:
+            self.calls += 1
+            if self._errors:
+                raise self._errors.pop(0)
+            return EvalResult(ppl=12.0, exception_bytes=exception_bytes(c))
+
+    ev_ok = _FlakyEvaluator([RuntimeError("transient CUDA failure")])
+    res = CachedEvaluator(ev_ok, max_retries=2).evaluate(cfg)
+    assert res.ppl == 12.0 and ev_ok.calls == 2
+
+    for exc in (ValueError("bad split"), AssertionError("shape mismatch")):
+        ev_fatal = _FlakyEvaluator([exc, RuntimeError("should not reach")])
+        with pytest.raises(type(exc)):
+            CachedEvaluator(ev_fatal, max_retries=2).evaluate(cfg)
+        assert ev_fatal.calls == 1
+
+
+def test_promote_top_k_dedup_limit_and_val_winner(tmp_path: Path):
+    c0 = QuantConfig.uniform(0.05, act_frac=0.005)
+    c1 = QuantConfig.uniform(0.05, weight_frac=0.005)
+    c2 = QuantConfig.uniform(0.05, weight_frac=0.01)
+    c3 = QuantConfig.uniform(0.05, act_frac=0.01)
+    c0_dup = QuantConfig.uniform(0.05, act_frac=0.005)
+    c0_dup.meta = {"trial": "duplicate"}
+
+    val_ppls = {c0.key(): 15.0, c1.key(): 11.0, c2.key(): 14.0, c3.key(): 16.0}
+    eval_calls: list[tuple[str, str]] = []
+
+    class _RankSwapEvaluator:
+        name = "stub"
+
+        def salience(self) -> SalienceStats:
+            return StubEvaluator().salience()
+
+        def evaluate(self, cfg: QuantConfig, split: str = "val_subset") -> EvalResult:
+            eval_calls.append((cfg.key(), split))
+            return EvalResult(ppl=val_ppls[cfg.key()], exception_bytes=exception_bytes(cfg))
+
+    ctrl = SearchController(
+        _RankSwapEvaluator(),
+        method="random",
+        budget_frac=0.05,
+        seed=0,
+        runs_path=tmp_path / "runs.jsonl",
+    )
+    trials = [
+        (c0, EvalResult(ppl=10.0, exception_bytes=0.0)),  # best on val_subset, worse on val
+        (c0_dup, EvalResult(ppl=10.5, exception_bytes=0.0)),  # duplicate key
+        (c1, EvalResult(ppl=11.0, exception_bytes=0.0)),  # 2nd on val_subset, best on val
+        (c2, EvalResult(ppl=12.0, exception_bytes=0.0)),
+        (c3, EvalResult(ppl=13.0, exception_bytes=0.0)),
+    ]
+    best_cfg, best_res, promoted = ctrl.promote_top_k(trials, split="val", top_k=3)
+    assert len(promoted) == 3
+    assert [c.key() for c, _ in promoted] == [c0.key(), c1.key(), c2.key()]
+    assert eval_calls == [(c0.key(), "val"), (c1.key(), "val"), (c2.key(), "val")]
+    assert best_cfg.key() == c1.key() and best_res.ppl == 11.0
+
+    _, _, promoted_dup = ctrl.promote_top_k(
+        [(c0, trials[0][1]), (c0_dup, trials[1][1])], split="val", top_k=5
+    )
+    assert len(promoted_dup) == 1
+
+
+def test_record_final_writes_both_and_guards_duplicate_test(tmp_path: Path):
+    runs_path = tmp_path / "runs.jsonl"
+    final_out = tmp_path / "final_rl_joint.jsonl"
+    ctrl = SearchController(
+        StubEvaluator(),
+        method="rl_joint",
+        budget_frac=0.05,
+        seed=0,
+        runs_path=runs_path,
+        final_out=final_out,
+    )
+    cfg = QuantConfig.uniform(0.05, act_frac=0.005)
+    res = EvalResult(ppl=12.3, exception_bytes=exception_bytes(cfg))
+
+    ctrl.record_final(cfg, res, split="test", n_configs_evaluated=10, search_wall_s=1.5, notes="smoke")
+    for path in (runs_path, final_out):
+        rows = load_results(path, allow_stub=True)
+        assert len(rows) == 1
+        assert rows[0]["is_final"] is True and rows[0]["split"] == "test"
+
+    with pytest.raises(RuntimeError, match="test split already recorded"):
+        ctrl.record_final(cfg, res, split="test", n_configs_evaluated=10, search_wall_s=1.5)
+
+    ctrl.record_final(cfg, res, split="test", n_configs_evaluated=10, search_wall_s=1.5, force_test=True)
+    for path in (runs_path, final_out):
+        rows = load_results(path, allow_stub=True)
+        assert len(rows) == 2 and all(r["is_final"] is True for r in rows)
+
+
+def test_ppo_hyperparams_divisible():
+    for episodes in (1, 3, 10, 100):
+        hp = ppo_hyperparams(episodes)
+        assert hp["n_steps"] >= hp["batch_size"]
+        assert hp["n_steps"] % hp["batch_size"] == 0
+
+    hp_small = ppo_hyperparams(3, n_layers=8)
+    assert hp_small["n_steps"] >= hp_small["batch_size"]
+    assert hp_small["n_steps"] % hp_small["batch_size"] == 0
+
+
+def test_train_ppo_completes_max_unique_and_resumes(tmp_path: Path):
+    ckpt_dir = tmp_path / "ckpt"
+    ev1 = StubEvaluator()
+    eval_keys: list[str] = []
+    best_cfg, best_res, trials = train(
+        ev1,
+        0.05,
+        episodes=4,
+        seed=0,
+        checkpoint_dir=ckpt_dir,
+        checkpoint_every=2,
+        on_eval=lambda cfg, _res: eval_keys.append(cfg.key()),
+        ppo_cls=_FakePPO,
+        masker_cls=_FakeMasker,
+    )
+    assert len(trials) == 4 and len(eval_keys) == 4
+    assert best_res.ppl == min(r.ppl for _, r in trials)
+    assert best_cfg.key() == min(trials, key=lambda t: t[1].ppl)[0].key()
+
+    ckpt_zip = ckpt_dir / "ppo_stub_joint_b5_s0.zip"
+    ckpt_state = ckpt_dir / "ppo_stub_joint_b5_s0_state.json"
+    assert ckpt_zip.exists() and ckpt_state.exists()
+    assert json.loads(ckpt_state.read_text())["episodes_done"] == 4
+
+    ev_resume = StubEvaluator()
+    resumed_keys: list[str] = []
+    _, _, trials_resumed = train(
+        ev_resume,
+        0.05,
+        episodes=6,
+        seed=0,
+        checkpoint_dir=ckpt_dir,
+        checkpoint_every=2,
+        on_eval=lambda cfg, _res: resumed_keys.append(cfg.key()),
+        ppo_cls=_FakePPO,
+        masker_cls=_FakeMasker,
+    )
+    assert len(resumed_keys) == 2
+    assert len(trials_resumed) == 6
+    assert json.loads(ckpt_state.read_text())["episodes_done"] == 6
+
+    ev_done = StubEvaluator()
+    done_keys: list[str] = []
+    _, _, trials_done = train(
+        ev_done,
+        0.05,
+        episodes=6,
+        seed=0,
+        checkpoint_dir=ckpt_dir,
+        on_eval=lambda cfg, _res: done_keys.append(cfg.key()),
+        ppo_cls=_FakePPO,
+        masker_cls=_FakeMasker,
+    )
+    assert len(done_keys) == 0
+    assert len(trials_done) == 6
+    assert ev_done.calls == 1
+
+    # Missing policy zip with partial state fails fast rather than resetting policy silently.
+    ckpt_zip.unlink()
+    with pytest.raises(FileNotFoundError, match="policy archive"):
+        train(
+            StubEvaluator(),
+            0.05,
+            episodes=8,
+            seed=0,
+            checkpoint_dir=ckpt_dir,
+            ppo_cls=_FakePPO,
+            masker_cls=_FakeMasker,
+        )
+
+    ev_cap = StubEvaluator()
+    _, _, trials_cap = train(
+        ev_cap,
+        0.05,
+        episodes=10,
+        seed=5,
+        max_unique_evals=3,
+        ppo_cls=_FakePPO,
+        masker_cls=_FakeMasker,
+    )
+    assert len({c.key() for c, _ in trials_cap}) == 3
+    assert len(trials_cap) < 10
+
+
+def test_run_search_avoids_val_selection_bias_and_guards_test_before_eval(tmp_path: Path):
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import run_search
+
+    splits_seen: list[str] = []
+
+    class _CountingStub(StubEvaluator):
+        def evaluate(self, cfg: QuantConfig, split: str = "val_subset") -> EvalResult:
+            splits_seen.append(split)
+            return super().evaluate(cfg, split=split)
+
+    ev = _CountingStub()
+    runs_path = tmp_path / "runs.jsonl"
+    final_out = tmp_path / "final_random.jsonl"
+
+    # final_split="val" must evaluate only 1 config on val even with top_k=5 (no val re-ranking bias).
+    run_search.run_search(
+        ev,
+        "random",
+        0.05,
+        n=6,
+        seed=0,
+        top_k=5,
+        runs_path=runs_path,
+        final_out=final_out,
+        final_split="val",
+    )
+    assert splits_seen.count("val") == 1
+
+    # final_split="test" promotes top-k on val, scores test once, and blocks a repeat BEFORE calling test.
+    splits_seen.clear()
+    run_search.run_search(
+        ev,
+        "random",
+        0.05,
+        n=6,
+        seed=1,
+        top_k=3,
+        runs_path=runs_path,
+        final_out=final_out,
+        final_split="test",
+    )
+    assert splits_seen.count("val") == 3
+    assert splits_seen.count("test") == 1
+
+    splits_seen.clear()
+    with pytest.raises(RuntimeError, match="test split already recorded"):
+        run_search.run_search(
+            ev,
+            "random",
+            0.05,
+            n=6,
+            seed=1,
+            top_k=3,
+            runs_path=runs_path,
+            final_out=final_out,
+            final_split="test",
+        )
+    assert splits_seen == []

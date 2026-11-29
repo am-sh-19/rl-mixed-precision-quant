@@ -8,7 +8,7 @@ from pathlib import Path
 import matplotlib.figure
 import pytest
 
-from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID
+from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, QuantConfig
 from rlmpq.joint_grid import best_cells, cost_bytes, grid_cells
 from rlmpq.memory import budget_bytes
 from rlmpq.results import latest_row, load_results
@@ -239,3 +239,82 @@ def test_f4_matches_table_on_committed_grid():
                 assert j is None or sel[j]["ppl"] >= sel[a]["ppl"]
             else:
                 assert f"{100 * (sel[a]['ppl'] - sel[j]['ppl']) / sel[a]['ppl']:.2f}" == m.group(1)
+
+
+def test_multi_seed_search_aggregates_mean_sd_and_checks_env(results, no_render, monkeypatch):
+    mod = _script()
+    rows = []
+    for seed, ppl in enumerate((11.0, 12.0, 13.0)):
+        r = _row("rl_joint", "val", ppl, f"rl_s{seed}", 2.0, budget=0.05, final=True)
+        r["seed"] = seed
+        rows.append(r)
+    _write(results / "final_rl_joint.jsonl", rows)
+
+    captured = []
+    orig_dot_plot = mod.dot_plot
+
+    def spy_dot_plot(ax, items, top_pad, refs=()):
+        captured.extend(items)
+        return orig_dot_plot(ax, items, top_pad, refs)
+
+    monkeypatch.setattr(mod, "dot_plot", spy_dot_plot)
+    log = _main(mod, results)
+
+    f3 = [(what, split, ppl, rid) for fig, what, split, ppl, rid in log if fig == "F3"]
+    assert [rid for what, _, _, rid in f3 if what.startswith("Joint RL, seed")] == [
+        "rl_s0",
+        "rl_s1",
+        "rl_s2",
+    ]
+    summary = next(item for item in f3 if item[0] == "Joint RL: mean of 3 seeds (sd 1.000)")
+    assert summary[2] == pytest.approx(12.0)
+    assert summary[3] == "-"
+    rl_item = next(item for item in captured if item[0] == "Joint RL\n(3 seeds)")
+    assert rl_item[1] == pytest.approx(12.0)
+    assert rl_item[2] == "12.00 ± 1.00 (0.0 MiB)"
+    assert rl_item[3] is True
+
+    rows[2]["config"]["meta"]["gpu"] = "NVIDIA L4"
+    _write(results / "final_rl_joint.jsonl", rows)
+    with pytest.raises(SystemExit, match="2 evaluation environments"):
+        _main(mod, results)
+
+
+def test_search_test_final_falls_back_to_matching_val_cfg_key(results, no_render):
+    mod = _script()
+    meta = {"gpu": "Tesla T4", "batch_size": 8, "torch": "2.x", "seq_len": 512}
+    cfg_match = QuantConfig.uniform(0.05, weight_frac=0.01)
+    cfg_match.meta = dict(meta)
+    cfg_other = QuantConfig.uniform(0.05, weight_frac=0.02)
+    cfg_other.meta = dict(meta)
+
+    r_wo_val_match = _row("rl_weight_only", "val", 14.5, "wo_val_match", 1.0, budget=0.05, final=False)
+    r_wo_val_match["config"] = cfg_match.to_dict()
+    r_wo_val_other = _row("rl_weight_only", "val", 13.0, "wo_val_other", 2.0, budget=0.05, final=False)
+    r_wo_val_other["config"] = cfg_other.to_dict()
+    r_wo_test_final = _row("rl_weight_only", "test", 15.2, "wo_test_final", 3.0, budget=0.05, final=True)
+    r_wo_test_final["config"] = cfg_match.to_dict()
+    _write(results / "final_rl_weight_only.jsonl", [r_wo_val_match, r_wo_val_other, r_wo_test_final])
+
+    r_stat_val = _row("static", "val", 16.0, "stat_val", 1.0, budget=0.05, final=False)
+    r_stat_val["config"]["meta"]["cfg_key"] = "stat_key"
+    r_stat_test = _row("static", "test", 17.0, "stat_test", 2.0, budget=0.05, final=True)
+    r_stat_test["config"]["meta"]["cfg_key"] = "stat_key"
+    _write(results / "final_static.jsonl", [r_stat_val, r_stat_test])
+
+    log = _main(mod, results)
+    f3 = {(what, split): (ppl, rid) for fig, what, split, ppl, rid in log if fig == "F3"}
+    assert f3[("RL, weights only", "val")] == (14.5, "wo_val_match")
+    assert f3[("Static saliency", "val")] == (16.0, "stat_val")
+    assert not any(rid in ("wo_val_other", "wo_test_final", "stat_test") for *_, rid in log)
+
+
+def test_search_mismatched_calibration_refused_unless_allowed(results, no_render):
+    mod = _script()
+    bad = _row("static", "val", 13.0, "stat_bad_calib", 1.0, budget=0.05, final=True)
+    bad["config"]["meta"]["calibration_ids_sha256"] = "other_draw_hash_999"
+    _write(results / "final_static.jsonl", [bad])
+    with pytest.raises(SystemExit, match="calibration"):
+        _main(mod, results)
+    log = _main(mod, results, "--allow-mixed-calib")
+    assert any(rid == "stat_bad_calib" for *_, rid in log)

@@ -232,10 +232,40 @@ def noise_spread(grid_rows, key):
     return (max(ppl) - min(ppl)) / min(ppl), rs
 
 
+def _cfg_key(row):
+    return (row["config"].get("meta") or {}).get("cfg_key") or QuantConfig.from_dict(row["config"]).key()
+
+
 def search_rows(rows, budget):
-    """Latest final row per search method at `budget` on SHOW."""
-    rows = [r for r in rows if r["is_final"] and r["budget_frac"] == budget and r["split"] == SHOW]
-    return [r for m in RUN_METHODS if (r := latest_row(rows, method=m))]
+    """Latest final SHOW row per (method, seed) at `budget`, grouped in RUN_METHODS order.
+
+    If a (method, seed) has `is_final=True` on test without one on SHOW, fall back to its latest
+    SHOW row matching the test row's config key.
+    """
+    out = []
+    for m in RUN_METHODS:
+        m_rows = [r for r in rows if r["method"] == m and r["budget_frac"] == budget]
+        seeds = sorted({r["seed"] for r in m_rows if r["is_final"] and r["split"] in (SHOW, "test")})
+        seed_rows = []
+        for s in seeds:
+            s_rows = [r for r in m_rows if r["seed"] == s]
+            val_final = latest_row(s_rows, split=SHOW, is_final=True)
+            test_final = latest_row(s_rows, split="test", is_final=True)
+            val_from_test = None
+            if test_final is not None:
+                key = _cfg_key(test_final)
+                matches = [r for r in s_rows if r["split"] == SHOW and _cfg_key(r) == key]
+                val_from_test = latest_row(matches)
+            if val_final is not None and val_from_test is not None:
+                chosen = val_from_test if test_final["timestamp"] > val_final["timestamp"] else val_final
+                seed_rows.append(chosen)
+            elif val_final is not None:
+                seed_rows.append(val_final)
+            elif val_from_test is not None:
+                seed_rows.append(val_from_test)
+        if seed_rows:
+            out.append((m, seed_rows))
+    return out
 
 
 def random_rows(grid_rows, env, cell):
@@ -390,7 +420,7 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
 
 def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, log):
     best = best_cells(grid_select, F3_BUDGET)
-    entries = []  # (tick label, printed name, row), bottom to top
+    base_entries = []  # (tick label, printed name, row), bottom to top
     for kind, name, short in (
         ("weight-only", "Best weight-only cell", "Weight-only"),
         ("activation-only", "Best activation-only cell", "Activation-only"),
@@ -400,27 +430,53 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         if k is None:
             raise SystemExit(f"no feasible {kind} cell at the {pct(F3_BUDGET)} budget")
         cell = f"w {pct(k[0])}, a {pct(k[1])}"
-        entries.append((f"{short}\n{cell}", f"{name} ({cell})", grid_show[k]))
-    entries += [(LABEL[r["method"]], LABEL[r["method"]], r) for r in methods]
-    top = min(r["ppl"] for *_, r in entries)
+        base_entries.append((f"{short}\n{cell}", f"{name} ({cell})", grid_show[k]))
+    log += [("F3", name, SHOW, r["ppl"], r["run_id"]) for _, name, r in base_entries]
+
+    method_entries = []  # (tick, ppl, text, seed_ppls_or_None)
+    for m, seed_rows in methods:
+        if len(seed_rows) == 1:
+            r = seed_rows[0]
+            tick = LABEL[m] if m == "static" else f"{LABEL[m]}\n(1 seed)"
+            ppl = r["ppl"]
+            text = f"{ppl:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)"
+            method_entries.append((tick, ppl, text, None))
+            n_eval = r.get("n_configs_evaluated")
+            suffix = f" (n={n_eval})" if n_eval is not None else ""
+            log.append(("F3", f"{LABEL[m]}{suffix}", SHOW, ppl, r["run_id"]))
+        else:
+            ppls = [r["ppl"] for r in seed_rows]
+            mean, sd = statistics.mean(ppls), statistics.stdev(ppls)
+            mean_mib = statistics.mean(r["exception_bytes"] / MIB for r in seed_rows)
+            tick = f"{LABEL[m]}\n({len(seed_rows)} seeds)"
+            text = f"{mean:.2f} ± {sd:.2f} ({mean_mib:.1f} MiB)"
+            method_entries.append((tick, mean, text, ppls))
+            for r in seed_rows:
+                n_eval = r.get("n_configs_evaluated")
+                suffix = f", n={n_eval}" if n_eval is not None else ""
+                log.append(("F3", f"{LABEL[m]}, seed {r['seed']}{suffix}", SHOW, r["ppl"], r["run_id"]))
+            log.append(("F3", f"{LABEL[m]}: mean of {len(ppls)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
+
+    top = min([r["ppl"] for *_, r in base_entries] + [ppl for _, ppl, _, _ in method_entries])
     items = [
         (tick, r["ppl"], f"{r['ppl']:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)", r["ppl"] == top)
-        for tick, _, r in entries
+        for tick, _, r in base_entries
     ]
-    log += [("F3", name, SHOW, r["ppl"], r["run_id"]) for _, name, r in entries]
     jcell = best["joint"]
     none = grid_show[(0.0, jcell[1])]  # the joint cell's activations alone: what random weights must beat
+    seed_dots = []
     if len(randoms) >= 2:
         rp = [r["ppl"] for r in randoms]
-        mean, sd = statistics.mean(rp), statistics.stdev(rp)
-        text = f"{mean:.2f} ± {sd:.2f} (w 0: {none['ppl']:.2f})"
+        rmean, rsd = statistics.mean(rp), statistics.stdev(rp)
+        text = f"{rmean:.2f} ± {rsd:.2f} (w 0: {none['ppl']:.2f})"
         ry = 2  # bottom-up row, just under the uniform joint cell it controls for
-        items.insert(ry, ("Same cell,\nrandom weights", mean, text, False))
+        items.insert(ry, ("Same cell,\nrandom weights", rmean, text, False))
+        seed_dots.append((ry, rp))
         log += [
             ("F3", f"random weights at the joint cell, seed {r['seed']}", SHOW, r["ppl"], r["run_id"])
             for r in randoms
         ]
-        log.append(("F3", f"random weights: mean of {len(rp)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
+        log.append(("F3", f"random weights: mean of {len(rp)} seeds (sd {rsd:.3f})", SHOW, rmean, "-"))
         log.append(
             (
                 "F3",
@@ -430,11 +486,17 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
                 none["run_id"],
             )
         )
+    for tick, ppl, text, seed_ppls in method_entries:
+        if seed_ppls is not None:
+            seed_dots.append((len(items), seed_ppls))
+        items.append((tick, ppl, text, ppl == top))
+
     lines = ((refs["fp16"], "FP16", "FP16", 1), (refs["uniform_w4a4"], "W4A4", "Uniform W4A4", -1))
     fig, ax = new_fig(1.45 + 0.5 * len(items))
-    dot_plot(ax, items[::-1], top_pad=0.9, refs=[r["ppl"] for r, *_ in lines])
-    if len(randoms) >= 2:  # one small dot per seed, just under the mean
-        ax.scatter(rp, [ry - 0.25] * len(rp), s=14, color=MUTED, zorder=2, linewidths=0)
+    axis_refs = [r["ppl"] for r, *_ in lines] + [p for _, ppls in seed_dots for p in ppls]
+    dot_plot(ax, items[::-1], top_pad=0.9, refs=axis_refs)
+    for y, ppls in seed_dots:  # one small dot per seed, just under the mean
+        ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=MUTED, zorder=2, linewidths=0)
     for r, short, name, side in lines:  # labels point into the plot
         ax.axvline(r["ppl"], color=MUTED, lw=1, ls="--", zorder=1)
         ax.annotate(
@@ -456,14 +518,15 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         else "activation-only matches or beats salient weights"
     )
     if len(randoms) >= 2:
-        rgain = (none["ppl"] - mean) / none["ppl"]
+        rgain = (none["ppl"] - rmean) / none["ppl"]
         claim += "; random ones add nothing" if rgain <= 0 else f"; random ones add {rgain:.1%}"
     headline = f"At {pct(F3_BUDGET)} ({REF_TOKENS} tok), {claim}"
     foot = (
         "Uniform: same fractions in all 22 blocks. Picked on val_subset (⊂ val, not held out). Random: "
         f"weight channels drawn per linear, {len(randoms)} seeds, mean ± sd. {note}"
     )
-    rows = [r for *_, r in entries] + randoms + [none] + [r for r, *_ in lines]
+    search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
+    rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, *_ in lines]
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
 
 
@@ -586,6 +649,11 @@ def main(argv=None):
         action="store_true",
         help="plot quantized rows scored on different GPU types or batch sizes (their perplexities differ)",
     )
+    p.add_argument(
+        "--allow-mixed-calib",
+        action="store_true",
+        help="plot search rows calibrated on a different C4 draw than the joint grid",
+    )
     a = p.parse_args(argv)
     # Grid rows only from final_joint_grid.jsonl, the table's source, so figures and table cite the same rows:
     # other files reuse the method name joint_grid for other experiments (final_env_sensitivity: batch sizes).
@@ -596,6 +664,34 @@ def main(argv=None):
     key, grid_select, grid_show = pick_grid(grid_rows, a.env)
     check_grid(grid_select)
     check_grid(grid_show)
+    grid_calib = next(
+        d for r in grid_show.values() if (d := r["config"]["meta"].get("calibration_ids_sha256"))
+    )
+    if not a.allow_mixed_calib:
+        for _, seed_rows in methods:
+            for r in seed_rows:
+                if r.get("evaluator") == "stub":
+                    continue
+                row_calib = (r["config"].get("meta") or {}).get("calibration_ids_sha256")
+                if row_calib and row_calib != grid_calib:
+                    raise SystemExit(
+                        f"row {r['run_id']} ({r['method']}) uses calibration {row_calib[:12]}, "
+                        f"grid uses {grid_calib[:12]}; re-run on the same draw or pass --allow-mixed-calib"
+                    )
+    method_map = dict(methods)
+    if "rl_joint" in method_map and "random" in method_map:
+        rl_n = {r["seed"]: r.get("n_configs_evaluated") for r in method_map["rl_joint"]}
+        rand_n = {r["seed"]: r.get("n_configs_evaluated") for r in method_map["random"]}
+        mismatched = [
+            f"seed {s}: rl_joint={rl_n[s]} vs random={rand_n[s]}"
+            for s in sorted(set(rl_n) & set(rand_n))
+            if rl_n[s] is not None and rand_n[s] is not None and rl_n[s] != rand_n[s]
+        ]
+        if mismatched:
+            print(
+                f"WARNING: unmatched evaluation counts between rl_joint and random ({', '.join(mismatched)})",
+                file=sys.stderr,
+            )
     env = key[:3]
     same_env = [r for r in ref_rows if row_env(r) == env]
     refs = {
@@ -603,7 +699,13 @@ def main(argv=None):
         for m, *_ in F1_ROWS
     }
     randoms = random_rows(grid_rows, env, best_cells(grid_select, F3_BUDGET)["joint"])
-    plotted = [*refs.values(), *grid_select.values(), *grid_show.values(), *randoms, *methods]
+    plotted = [
+        *refs.values(),
+        *grid_select.values(),
+        *grid_show.values(),
+        *randoms,
+        *(r for _, seed_rows in methods for r in seed_rows),
+    ]
     if not a.allow_mixed_env:
         try:
             assert_one_environment(plotted)
@@ -611,7 +713,7 @@ def main(argv=None):
             raise SystemExit(f"{e}. Re-run them in one session, or pass --allow-mixed-env and say so.") from e
     warn_uncommitted([*grid_paths, *ref_paths, *run_paths])
     Path(a.out).mkdir(parents=True, exist_ok=True)
-    note = f"1 calibration draw (1 seed), {env[0]}."  # check_grid: exactly one draw
+    note = f"1 C4 calibration draw, {env[0]}."  # check_grid: exactly one draw
     spread, noise = noise_spread(grid_rows, key)
     log = []
     f1_precision(refs, env, a.out, log)

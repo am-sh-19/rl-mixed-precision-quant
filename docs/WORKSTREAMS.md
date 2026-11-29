@@ -17,9 +17,9 @@ Whoever picks up the first task: post in the group chat asking Steph and Taylor 
 
 | Block | Owner | Scope | Poster sections owned |
 |---|---|---|---|
-| **A: Quantization engine** | _TBD_ | TinyLlama, W4A4 fake quant, both FP16 exception paths, calibration stats, real evaluator | Method: the two exception paths (figure) |
-| **B: Search** | _TBD_ | RL env, PPO, static and random baselines, controller | Method: RL formulation (figure) |
-| **C: Evaluation and poster** | _TBD_ | HellaSwag, latency and memory, figures, poster build, submission | Title, motivation, experimental design, results, next steps |
+| **A: Quantization engine** | Taylor | TinyLlama, W4A4 fake quant, both FP16 exception paths, calibration stats, real evaluator | Method: the two exception paths (figure) |
+| **B: Search** | Amar | RL env, PPO, static and random baselines, controller | Method: RL formulation (figure) |
+| **C: Evaluation and poster** | Steph (C1-C3, C6), Amar (C4, C5) | HellaSwag, latency and memory, figures, poster build, submission | Title, motivation, experimental design, results, next steps |
 
 ## The contract
 
@@ -115,32 +115,39 @@ Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs ch
 
 | # | Task | Owner | Done when | Target |
 |---|---|---|---|---|
-| B1 | Review `rl/env.py` state, action, clipping, reward | _unclaimed_ | Env tests pass; reward and state documented on poster | Fri 11/27 |
-| B2 | Static-saliency baseline (`baselines/search.py`, greedy implemented) | _unclaimed_ | Confirmed or replaced; definition written for the poster | Fri 11/27 |
-| B3 | Random valid baseline (implemented) | _unclaimed_ | Number of trials matched to RL's evaluation count | Sat 11/28 |
-| B4 | MaskablePPO training (`rl/train_ppo.py`) | _unclaimed_ | RL beats random on the stub at 5% budget | Sun 11/29 |
-| B5 | Controller: config cache by `cfg.key()`, checkpoint/resume, retry, promote top-k to full val | _unclaimed_ | A Colab disconnect does not lose a run | Sun 11/29 |
-| B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | _unclaimed_ | Real rows in `runs.jsonl` | Mon 11/30 |
-| B7 | Ablations: RL weights-only, RL activations-only | _unclaimed_ | After poster | Dec 4-10 |
+| B1 | Review `rl/env.py` state, action, clipping, reward | Amar | Env tests pass; reward and state documented on poster | Fri 11/27 |
+| B2 | Static-saliency baseline (`baselines/search.py`, greedy implemented) | Amar | Confirmed or replaced; definition written for the poster | Fri 11/27 |
+| B3 | Random valid baseline (implemented) | Amar | Number of trials matched to RL's evaluation count | Sat 11/28 |
+| B4 | MaskablePPO training (`rl/train_ppo.py`) | Amar | RL beats random on the stub at 5% budget | Sun 11/29 |
+| B5 | Controller: config cache by `cfg.key()`, checkpoint/resume, retry, promote top-k to full val | Amar | A Colab disconnect does not lose a run | Sun 11/29 |
+| B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | Amar | Real rows in `runs.jsonl` | Mon 11/30 |
+| B7 | Ablations: RL weights-only, RL activations-only | Amar | After poster | Dec 4-10 |
+
+**Block B status (B1-B5 code complete, stub/unit-tested in `tests/test_block_b.py`; B6 real-evaluator runs pending):**
+
+- **B1 (`rl/env.py`, Decision B-1 & B-2):** 22-step block-level env with `action_masks()`, AMC-style `_clip()`, `mode` in `{"joint", "weight_only", "act_only"}`, `ref_ppl` skip for init eval, and `on_eval` callback. **Decision B-2:** `latency_weight` defaults to `0.0` (and `reward_fn` handles `latency_ms=None`) because `TorchEvaluator` does not measure per-eval latency.
+- **B2-B3 (`baselines/search.py`, Decision B-3):** **Decision B-3:** `static_saliency` uses concave diminishing-returns utility `s * Δlog(1 + f / 0.005) / Δbytes` (via `log1p(f / 0.005)`). On `results/salience_tinyllama.json` at both 5% and 10% budgets, all 22/22 layers receive both `act_frac > 0` and `weight_frac > 0` with > 90% budget utilization (replacing the old linear greedy allocation that saturated layers 0-2 and starved 12 layers of activation protection). `random_search` supports `unique=True` by `cfg.key()` and `on_eval`.
+- **B4 (`rl/train_ppo.py`):** `MaskablePPO` loop with `ppo_hyperparams` (`n_steps % batch_size == 0`), checkpoint/resume (`zip` + `state.json`), `max_unique_evals`, and `on_eval`.
+- **B5 (`rl/controller.py`):** `CachedEvaluator` (disk JSONL cache keyed by `(cfg.key(), split, evaluator, env_sig, calib_sha)` and retry on transient `RuntimeError`/`OSError`/`TimeoutError`) and `SearchController` (trial streaming, deduplicated `promote_top_k` on `val`, `record_final` with duplicate `test` split guard unless `force_test=True`).
 
 Rows meant for the poster go in `results/final_<method>.jsonl`, committed (`make_figures.py` never reads the gitignored `runs.jsonl`).
 
-Decisions: **B-1** one action per block vs per linear, **B-2** latency weight in the reward, **B-3** definition of static saliency.
+Decisions: **B-1** one action per block vs per linear, **B-2** `latency_weight=0.0` in reward, **B-3** concave `static_saliency` (`s * Δlog(1 + f / 0.005) / Δbytes`).
 
 ## Block C: Evaluation and poster
 
 | # | Task | Owner | Done when | Target |
 |---|---|---|---|---|
-| C1 | Poster build (`poster/poster.tex`), fill motivation, method text, experimental design from the proposal | _unclaimed_ | Compiles to PDF with literal placeholders where results go | Fri 11/27 |
-| C2 | HellaSwag via lm-eval-harness (`eval/hellaswag.py`) | _unclaimed_ | FP16 HellaSwag logged | Sun 11/29 |
-| C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | _unclaimed_ | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
+| C1 | Poster build (`poster/poster.tex`), fill motivation, method text, experimental design from the proposal | Steph | Compiles to PDF with literal placeholders where results go | Fri 11/27 |
+| C2 | HellaSwag via lm-eval-harness (`eval/hellaswag.py`) | Steph | FP16 HellaSwag logged | Sun 11/29 |
+| C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | Steph | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
 | C4 | Figures (`scripts/make_figures.py`) | Amar | Main results figure from real rows | Mon 11/30 |
 | C5 | Method figures with A and B (two exception paths, RL loop) | Amar | In the poster | Sat 11/28 |
-| C6 | Content freeze, export PDF, submit to Canvas | _unclaimed_ | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
+| C6 | Content freeze, export PDF, submit to Canvas | Steph | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
 
 Reference rows for C4: `make_figures.py` takes the joint grid only from `results/final_joint_grid.jsonl`, the file `run_joint_grid.py --table` reads, so figures and table cite the same run_ids (other files reuse the method name `joint_grid` for other experiments, e.g. the batch-size rows in `final_env_sensitivity.jsonl`). It plots the one (GPU, batch size, torch, calibration draw) block there with all 25 cells on val_subset and val (`--env` picks one if several qualify). FP16 and uniform rows come from `final_fp16.jsonl` and `final_uniform_{w4a16,w16a4,w4a4}.jsonl`, from the grid's environment when they have it. F3 adds the seeded random-channel control (`joint_grid_random_layer`) at the uniform joint cell, and final rows of `static`, `random` and `rl_*` at the 5% budget on val from committed `results/final_<method>.jsonl` files (none yet); `runs.jsonl` is never read. Where a file repeats a configuration the latest row by timestamp wins (`results.latest_row`). Every perplexity shown is WikiText-2 val; every grid cell is chosen on val_subset (best feasible under `memory.budget_bytes`), then its val value is shown (val_subset is part of val, so it is not held out). A stub row in any file read stops the script unless `--allow-stub` (output watermarked and suffixed `_STUB`). Quantized rows must come from one (GPU, batch size, torch) environment unless `--allow-mixed-env`. The script prints every plotted number with its run_id.
 
-Figure note for C4: four figures in `poster/figures/` (PDF and 200 dpi PNG): F1 `f1_precision_2x2` (FP16, W4A16, W16A4, W4A4 on a log axis), F2 `f2_joint_grid` (5x5 val perplexity heatmap with the 5% and 10% budget frontiers and the best feasible cell per budget outlined), F3 `f3_methods_5pct` (best feasible weight-only, activation-only and joint cell at 5%, FP16 and W4A4 as reference lines, search methods from `runs.jsonl` added when they exist), F4 `f4_accounting` (joint vs activation-only gap at 256 to 2048 reference tokens, per-linear vs shared-inputs accounting, both budgets). Cell selection and byte re-costing come from `rlmpq.joint_grid`, the same code `run_joint_grid.py --table` uses, and a test checks F4 against the table.
+Figure note for C4: four figures in `poster/figures/` (PDF and 200 dpi PNG): F1 `f1_precision_2x2` (FP16, W4A16, W16A4, W4A4 on a log axis), F2 `f2_joint_grid` (5x5 val perplexity heatmap with the 5% and 10% budget frontiers and the best feasible cell per budget outlined), F3 `f3_methods_5pct` (best feasible weight-only, activation-only and joint cell at 5%, FP16 and W4A4 as reference lines, search methods from `results/final_<method>.jsonl` added when they exist), F4 `f4_accounting` (joint vs activation-only gap at 256 to 2048 reference tokens, per-linear vs shared-inputs accounting, both budgets). Cell selection and byte re-costing come from `rlmpq.joint_grid`, the same code `run_joint_grid.py --table` uses, and a test checks F4 against the table.
 
 ## Timeline
 
