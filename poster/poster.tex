@@ -3,7 +3,7 @@
 % Numbers come only from numbers.tex (scripts/poster_numbers.py) and figures/ from
 % scripts/poster_figures.py; never type a result here.
 \documentclass[final]{beamer}
-\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.27]{beamerposter} % 48 x 36 in
+\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.24]{beamerposter} % 48 x 36 in
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{booktabs}
@@ -28,13 +28,13 @@
 
 % Section panel: grey card with an orange heading.
 \newtcolorbox{psec}[1]{enhanced, colback=panel, colframe=panel, boxrule=0pt, arc=8pt,
-  left=18pt, right=18pt, top=12pt, bottom=14pt, before skip=0pt, after skip=22pt,
+  left=18pt, right=18pt, top=12pt, bottom=14pt, before skip=0pt, after skip=16pt,
   fontupper=\normalsize\raggedright,
   title={#1}, coltitle=accent, fonttitle=\Large\bfseries, colbacktitle=panel,
   attach title to upper={\par\vspace{0.3em}}}
 % Hero panel: tinted card for the central finding.
 \newtcolorbox{hero}{enhanced, colback=tint, colframe=tint, boxrule=0pt, arc=8pt,
-  left=22pt, right=22pt, top=16pt, bottom=16pt, before skip=0pt, after skip=22pt}
+  left=22pt, right=22pt, top=16pt, bottom=16pt, before skip=0pt, after skip=16pt}
 
 \newcommand{\headline}[1]{{\color{ink}\large\bfseries #1}\par\vspace{0.3em}}
 \newcommand{\ph}[1]{\colorbox{tint}{\color{accent}\bfseries [#1]}}
@@ -84,7 +84,7 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \end{tabular}
 
 \vspace{0.6em}
-\textbf{Two exceptions, two cost models.} A weight channel costs bytes once; an activation outlier costs bytes per token. So whether protecting weights is worth it depends on context length and on how activation memory is counted (center).
+\textbf{Two exceptions, two cost models.} A weight channel costs bytes once; an activation outlier costs bytes per token. Whether protecting weights is worthwhile therefore depends on context length and on how activation memory is counted (center).
 \end{psec}
 
 \begin{psec}{References}
@@ -108,8 +108,8 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \item \textbf{Joint RL} \nRlMean{} $\pm$ \nRlSd{} and \textbf{random} \nRandMean{} $\pm$ \nRandSd: best of 100 sampled configs, 3 seeds, all \nBudgetFiveMiB{} MiB.
 \item Both beat \textbf{static saliency} (\nStaticPpl, 1 run) and the best \textbf{activation-only} split (\nUniActPpl, 1 run).
 \item Both trail the \textbf{uniform split}, 0.5\% weights + 1\% activations in every block (\nUniJointPpl{} at \nUniJointMiB{} MiB, 1 run): RL is \nRlVsUniJointPct\% worse with more memory.
-\item \textbf{So:} that uniform split is inside both search spaces; 100 evaluations did not find it. RL spends its weight budget early and leaves the last 9--11 blocks at the floor in 2 of 3 seeds.
-\item \textbf{Without the floor} (first runs, 1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) starved blocks of activation protection and lost to static. We then reserved 0.5\% activations per block for both.
+\item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL spends its weight budget early and leaves the later blocks with no weight protection.
+\item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both methods.
 \end{itemize}
 \vspace{0.4em}
 {\small\color{body} WikiText-2 validation perplexity, Tesla T4, batch 8. Budget: 5\% of 4-bit weight memory; activation outliers charged at 512 tokens, batch 1, per linear layer. Static's greedy also gives every block $\geq$0.5\% activations. Compute cost of per-token outlier selection is not modelled.}
@@ -122,16 +122,16 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \begin{columns}[T]
 \begin{column}{0.215\paperwidth}
 \begin{psec}{Weights earn budget only under some accounting}
-\headline{At 5\%, charged per linear, the gain from weights fades by 1,024 tokens (2,048 at 10\%); with shared inputs stored once, it stays.}
+\headline{When activation memory is charged per linear layer, the gain from weights fades as context grows; when shared inputs are stored once, the gain remains.}
 \centering\includegraphics[width=\linewidth]{figures/f4_accounting.pdf}
 \end{psec}
 \end{column}
 \begin{column}{0.215\paperwidth}
 \begin{psec}{Why the activation path works}
-\headline{Outliers must be chosen per token, kept exact, and removed from the scale.}
+\headline{The activation path needs outliers selected per token, kept exact, and removed from the scale.}
 \centering\includegraphics[width=\linewidth]{figures/mechanism.pdf}\par\raggedright
 \vspace{0.3em}
-{\small W4A4 + 0.5\% activations, full validation, 1 run each. Exact-only recovers little; out-of-scale-only is 44$\times$ worse than no protection; the same channels for every token use $\frac{1}{3}$ the memory and recover part. Per-token outliers follow LLM.int8() [1]: a baseline, not a contribution.}
+{\small W4A4 + 0.5\% activations, full validation, 1 run each. Keeping outliers exact without removing them from the scale recovers little; removing them from the scale without keeping them exact is \nScaleOnlyVsNoneX$\times$ worse than no protection; using the same channels for every token takes \nStaticVsTopkMemX{} times the memory and recovers part of the loss. Per-token outliers follow LLM.int8() [1]: a baseline, not a contribution.}
 \end{psec}
 \end{column}
 \end{columns}
@@ -152,14 +152,14 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \begin{psec}{Method: RL allocation}
 \centering\includegraphics[width=\linewidth]{figures/fig_rl_loop.pdf}\par\raggedright
 \vspace{0.3em}
-\textbf{As run:} reward $= 10\,(\log \mathrm{PPL}_{\mathrm{ref}} - \log \mathrm{PPL})$, ref = uniform 0.5\% activations; no latency term; activation-0 actions masked; 2-episode PPO updates.
+We used reward $= 10\,(\log \mathrm{PPL}_{\mathrm{ref}} - \log \mathrm{PPL})$, with the uniform 0.5\% activation allocation as the reference; there was no latency term, activation-0 actions were masked, and PPO updates used 2 episodes.
 \end{psec}
 
 \begin{psec}{Evaluation setup}
 \begin{itemize}
 \item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
 \item Search on a validation subset, report full validation; \textbf{test held out} for final configs.
-\item Bar for RL: beat the best uniform split by $>$1\% over 3 seeds. \textbf{Not met} (uniform reference from an earlier session; the 1.7\% gap is far above the 0.2--0.3\% noise).
+\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. This criterion was not met (the uniform reference came from an earlier session, and the \nRlVsUniJointPct\% gap is far above the \nBatchShiftActPct\% batch-size noise).
 \end{itemize}
 \end{psec}
 

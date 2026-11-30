@@ -28,6 +28,8 @@ RANDOM_SEEDS = ("ca17bf13", "da310c2b", "191a08f1")
 #   ppl: perplexity of one row
 #   mib: exception bytes of one row, in MiB
 #   pct: percent change in ppl from the first row to the mean of the others
+#   mean / sd: mean and sample standard deviation of ppl over the rows (seeds)
+#   xppl / xmib: ratio of the second row's ppl (or exception bytes) to the first's
 # All rows: Tesla T4, batch size 8 unless noted, deterministic (1 run each).
 NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     # Motivation: FP16 vs W4A4, full WikiText-2 validation
@@ -38,6 +40,8 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "ExactOnlyHalfValPpl": ("ppl", ("34e64bd7",), 0),
     "ScaleOnlyHalfValPpl": ("ppl", ("1948d915",), 0),
     "StaticHalfValPpl": ("ppl", ("d67e3da9",), 0),
+    "ScaleOnlyVsNoneX": ("xppl", ("fa5b2bd1", "1948d915"), 0),
+    "StaticVsTopkMemX": ("xmib", ("ea18c2cc", "d67e3da9"), 2),
     # Reward noise: same config, batch size 8 -> 1, validation subset (one file, one session)
     "BatchShiftPct": ("pct", ("bbe94279", "f0c4743f"), 1),
     "BatchShiftActPct": ("pct", ("c3289ab5", "9ac44704"), 1),
@@ -91,6 +95,10 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
         return r[0]["exception_bytes"] / 2**20
     if kind == "pct":  # first row vs the mean of the rest
         return 100 * (statistics.mean(x["ppl"] for x in r[1:]) / r[0]["ppl"] - 1)
+    if kind == "xppl":
+        return r[1]["ppl"] / r[0]["ppl"]
+    if kind == "xmib":
+        return r[1]["exception_bytes"] / r[0]["exception_bytes"]
     if kind == "mean":
         return statistics.mean(x["ppl"] for x in r)
     if kind == "sd":
