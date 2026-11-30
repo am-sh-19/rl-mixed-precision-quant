@@ -57,7 +57,7 @@
 \node[title] (ta) at (8.2,7.6) {Action $a_l$};
 \node[small, anchor=base west] at ($(ta.base east)+(0.3,0)$) {one of 25 pairs};
 % feasible[row][col] for 1.5 MiB left (row 0 = weight 0%)
-\def\feas{{{1,1,1,1,0},{1,1,1,1,0},{1,1,1,0,0},{0,0,0,0,0},{0,0,0,0,0}}}
+\def\feas{{{0,1,1,1,0},{0,1,1,1,0},{0,1,1,0,0},{0,0,0,0,0},{0,0,0,0,0}}}% act 0 masked by the 0.5% floor
 \foreach \r in {0,...,4} {
   \foreach \c in {0,...,4} {
     \pgfmathtruncatemacro{\ok}{\feas[\r][\c]}
@@ -82,8 +82,8 @@
 % legend
 \fill[off] (12.75,6.05) rectangle ++(0.42,0.42);
 \draw[muted!70, line width=0.8pt] (12.75+0.12,6.05+0.12) -- (12.75+0.3,6.05+0.3);
-\node[note, anchor=base west] at (13.3,6.12) {over budget:};
-\node[note, anchor=base west] at (13.3,5.55) {masked};
+\node[note, anchor=base west] at (13.3,6.12) {masked: budget};
+\node[note, anchor=base west] at (13.3,5.55) {or act $<$ 0.5\%};
 \fill[accent] (12.75,4.6) rectangle ++(0.42,0.42);
 \node[note, anchor=base west] at (13.3,4.67) {chosen};
 
@@ -100,7 +100,7 @@
 \fill[panel] (-0.25,0.0) rectangle (17.5,2.75);
 \node[anchor=base west] at (-0.05,2.0) {\main\bfseries After block 22:\ \mdseries PPL on WikiText-2 val subset};
 \node[lbl, anchor=base west] at (-0.05,1.1)
-  {$r = \log\mathrm{PPL}_{\mathrm{W4A4}} - \log\mathrm{PPL} - \lambda\,(\mathrm{lat}/\mathrm{lat}_{\mathrm{W4A4}} - 1)$};
+  {$r = 10\,(\log\mathrm{PPL}_{\mathrm{ref}} - \log\mathrm{PPL})$, ref: uniform 0.5\% activations};
 \node[note, anchor=base west] at (-0.05,0.35) {$r = 0$ for blocks 1 to 21; $r$ trains $\pi$ (MaskablePPO)};
 \draw[arr, rounded corners=10pt] (\xend+0.1,\by+0.5*\bw) -- (17.1,\by+0.5*\bw) -- (17.1,2.8);
 \draw[parr] (\xcur,2.8) -- ($(P)+(0,-1.05)$);

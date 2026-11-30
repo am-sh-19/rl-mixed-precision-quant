@@ -126,9 +126,10 @@ def finish(fig, headline, footnote, out_dir, name, rows):
 
 
 def value_label(ax, x, y, text):
-    """Value next to a dot on a log x axis: right of it, or left of it when the dot is in the right half."""
-    lo, hi = np.log(ax.get_xlim())
-    left = np.log(x) > (lo + hi) / 2
+    """Value next to a dot: right of it, or left of it when the dot is in the right half of the x axis."""
+    f = np.log if ax.get_xscale() == "log" else (lambda v: v)
+    lo, hi = f(np.array(ax.get_xlim()))
+    left = f(x) > (lo + hi) / 2
     ax.annotate(
         text,
         (x, y),
@@ -141,18 +142,26 @@ def value_label(ax, x, y, text):
     )
 
 
-def dot_plot(ax, items, top_pad, refs=()):
-    """Horizontal dot plot on a log perplexity axis. `items` top to bottom: (tick label, ppl, value text,
-    highlighted). `refs` are other values drawn on the axis (reference lines), checked against its limits."""
+def dot_plot(ax, items, top_pad, refs=(), linear=None):
+    """Horizontal dot plot on a log perplexity axis, or a linear one from `linear` = (lo, hi). `items` top
+    to bottom: (tick label, ppl, value text, highlighted). `refs` are other values drawn on the axis
+    (reference lines or seed dots), checked against its limits."""
     style(ax, "x")
-    log_ppl_axis(ax, 8, 300, [i[1] for i in items] + list(refs))
+    values = [i[1] for i in items] + list(refs)
+    if linear is None:
+        log_ppl_axis(ax, 8, 300, values)
+    else:
+        outside = [v for v in values if not linear[0] < v < linear[1]]
+        if outside:
+            raise ValueError(f"perplexities {outside} fall outside the axis {linear}: widen it")
+        ax.set_xlim(*linear)
     ys = range(len(items) - 1, -1, -1)
     for y, (_, x, text, hl) in zip(ys, items, strict=True):
         ax.scatter(x, y, s=90, color=ACCENT if hl else MUTED, zorder=3, edgecolors="white", linewidths=1.5)
         value_label(ax, x, y, text)
     ax.set_yticks(list(ys), [i[0] for i in items], color=INK, fontsize=MAIN)
     ax.set_ylim(-0.6, len(items) - 1 + top_pad)
-    ax.set_xlabel("val perplexity (log)", color=BODY, fontsize=MAIN)
+    ax.set_xlabel("val perplexity" + (" (log)" if linear is None else ""), color=BODY, fontsize=MAIN)
 
 
 def latest(rows, **match):
@@ -437,7 +446,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     for m, seed_rows in methods:
         if len(seed_rows) == 1:
             r = seed_rows[0]
-            tick = LABEL[m] if m == "static" else f"{LABEL[m]}\n(1 seed)"
+            tick = f"{LABEL[m]}\n(1 run)" if m == "static" else f"{LABEL[m]}\n(1 seed)"
             ppl = r["ppl"]
             text = f"{ppl:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)"
             method_entries.append((tick, ppl, text, None))
@@ -458,9 +467,11 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
             log.append(("F3", f"{LABEL[m]}: mean of {len(ppls)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
 
     top = min([r["ppl"] for *_, r in base_entries] + [ppl for _, ppl, _, _ in method_entries])
+    # Weight-only (far worse) goes in the footnote so the close methods get a linear axis.
+    weight_only = base_entries[0][2]
     items = [
-        (tick, r["ppl"], f"{r['ppl']:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)", r["ppl"] == top)
-        for tick, _, r in base_entries
+        (tick, r["ppl"], f"{r['ppl']:.2f} ({r['exception_bytes'] / MIB:.1f} MiB, 1 run)", r["ppl"] == top)
+        for tick, _, r in base_entries[1:]
     ]
     jcell = best["joint"]
     none = grid_show[(0.0, jcell[1])]  # the joint cell's activations alone: what random weights must beat
@@ -469,7 +480,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         rp = [r["ppl"] for r in randoms]
         rmean, rsd = statistics.mean(rp), statistics.stdev(rp)
         text = f"{rmean:.2f} ± {rsd:.2f} (w 0: {none['ppl']:.2f})"
-        ry = 2  # bottom-up row, just under the uniform joint cell it controls for
+        ry = 1  # bottom-up row, just under the uniform joint cell it controls for
         items.insert(ry, ("Same cell,\nrandom weights", rmean, text, False))
         seed_dots.append((ry, rp))
         log += [
@@ -491,36 +502,30 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
             seed_dots.append((len(items), seed_ppls))
         items.append((tick, ppl, text, ppl == top))
 
-    lines = ((refs["fp16"], "FP16", "FP16", 1), (refs["uniform_w4a4"], "W4A4", "Uniform W4A4", -1))
+    lines = ((refs["fp16"], "FP16"), (refs["uniform_w4a4"], "Uniform W4A4"))
     fig, ax = new_fig(1.45 + 0.5 * len(items))
-    axis_refs = [r["ppl"] for r, *_ in lines] + [p for _, ppls in seed_dots for p in ppls]
-    dot_plot(ax, items[::-1], top_pad=0.9, refs=axis_refs)
+    seeds = [p for _, ppls in seed_dots for p in ppls]
+    vals = [i[1] for i in items] + seeds
+    pad = 0.12 * (max(vals) - min(vals))
+    dot_plot(ax, items[::-1], top_pad=0.6, refs=seeds, linear=(min(vals) - pad, max(vals) + 3 * pad))
     for y, ppls in seed_dots:  # one small dot per seed, just under the mean
         ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=MUTED, zorder=2, linewidths=0)
-    for r, short, name, side in lines:  # labels point into the plot
-        ax.axvline(r["ppl"], color=MUTED, lw=1, ls="--", zorder=1)
-        ax.annotate(
-            f"{short} {r['ppl']:.1f}",
-            (r["ppl"], len(items) - 0.45),
-            xytext=(4 * side, 0),
-            textcoords="offset points",
-            ha="left" if side > 0 else "right",
-            va="bottom",
-            color=BODY,
-            fontsize=SMALL,
-        )
-        log.append(("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]))
-    act, jnt = grid_show[best["activation-only"]]["ppl"], grid_show[jcell]["ppl"]
-    gain = (act - jnt) / act
-    claim = (
-        f"salient weights add {gain:.0%} over activation-only"
-        if gain > 0
-        else "activation-only matches or beats salient weights"
-    )
-    if len(randoms) >= 2:
-        rgain = (none["ppl"] - rmean) / none["ppl"]
-        claim += "; random ones add nothing" if rgain <= 0 else f"; random ones add {rgain:.1%}"
-    headline = f"At {pct(F3_BUDGET)} ({REF_TOKENS} tok), {claim}"
+    log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
+    jnt = grid_show[jcell]["ppl"]
+    means = {tick.split("\n")[0]: ppl for tick, ppl, _, seeds_ in method_entries if seeds_ is not None}
+    rl, rnd = means.get(LABEL["rl_joint"]), means.get(LABEL["random"])
+    if rl is not None and rnd is not None:
+        if abs(rl - rnd) < 0.01 * rnd:
+            tie = "RL ties random"
+        else:
+            tie = "RL beats random" if rl < rnd else "random beats RL"
+        if jnt < min(rl, rnd):
+            verdict = "neither finds the better uniform split"
+        else:
+            verdict = "search beats the uniform split"
+        headline = f"At {pct(F3_BUDGET)}, {tie}; {verdict}"
+    else:
+        headline = f"At {pct(F3_BUDGET)}: search methods vs the best uniform cells"
     search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
     floors = sorted(
         {
@@ -530,11 +535,14 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         }
     )
     floor_note = f" Search floor: a >= {', '.join(pct(f) for f in floors)}." if floors else ""
+    wo_cell = base_entries[0][0].split("\n")[1]
     foot = (
-        "Uniform: same fractions in all 22 blocks. Picked on val_subset (⊂ val, not held out). Random: "
-        f"weight channels drawn per linear, {len(randoms)} seeds, mean ± sd.{floor_note} {note}"
+        f"Off the axis: weight-only ({wo_cell}) {weight_only['ppl']:.2f}, FP16 {refs['fp16']['ppl']:.2f}, "
+        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Uniform: same fractions in all 22 blocks, "
+        "picked on val_subset (⊂ val, not held out). Random weights: channels drawn per linear, "
+        f"{len(randoms)} seeds, mean ± sd. Small dots: seeds.{floor_note} {note}"
     )
-    rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, *_ in lines]
+    rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, _ in lines]
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
 
 
@@ -593,7 +601,7 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
                     [REF_TOKENS], [y], s=150, facecolors="none", edgecolors=ACCENT, linewidths=1.5, zorder=4
                 )
                 ax.annotate(
-                    "used on poster",
+                    "our setting",
                     (REF_TOKENS, y),
                     xytext=(9, 4),
                     textcoords="offset points",

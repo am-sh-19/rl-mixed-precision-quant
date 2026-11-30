@@ -152,7 +152,7 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \begin{psec}{Method: RL allocation}
 \centering\includegraphics[width=\linewidth]{figures/fig_rl_loop.pdf}\par\raggedright
 \vspace{0.3em}
-We used reward $= 10\,(\log \mathrm{PPL}_{\mathrm{ref}} - \log \mathrm{PPL})$, with the uniform 0.5\% activation allocation as the reference; there was no latency term, activation-0 actions were masked, and PPO updates used 2 episodes.
+The reward has no latency term, and PPO updates the policy every 2 episodes.
 \end{psec}
 
 \begin{psec}{Evaluation setup}
