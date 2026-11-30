@@ -253,9 +253,9 @@ def test_multi_seed_search_aggregates_mean_sd_and_checks_env(results, no_render,
     captured = []
     orig_dot_plot = mod.dot_plot
 
-    def spy_dot_plot(ax, items, top_pad, refs=()):
+    def spy_dot_plot(ax, items, top_pad, refs=(), linear=None):
         captured.extend(items)
-        return orig_dot_plot(ax, items, top_pad, refs)
+        return orig_dot_plot(ax, items, top_pad, refs, linear)
 
     monkeypatch.setattr(mod, "dot_plot", spy_dot_plot)
     log = _main(mod, results)
