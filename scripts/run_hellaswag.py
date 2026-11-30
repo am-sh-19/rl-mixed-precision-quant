@@ -23,6 +23,8 @@ from rlmpq.results import RunRecord, log_result
 
 ROOT = Path(__file__).resolve().parents[1]
 RL_SEEDS = ("372b1cc3", "fe75461d", "ef2cdf6b")  # Option B (min_act_frac 0.005), 5%, val
+FP16_RANGE = (0.55, 0.63)  # sanity: TinyLlama 1.1B 3T is reported near 0.59 acc_norm; outside, stop
+BUDGET = 0.05  # every quantized setup here fits the 5% budget (uniform W4A4 spends none of it)
 # name -> source run_id (None: the unquantized FP16 model)
 SOURCES = {
     "fp16": "9ae6c39f",
@@ -68,9 +70,11 @@ def score_setup(name: str, src: dict, ev, limit, batch_size, score_fn) -> RunRec
     t0 = time.time()
     s = score_fn(model, ev.tok, limit=limit, batch_size=batch_size)
     wall = time.time() - t0
+    if name == "fp16" and not FP16_RANGE[0] <= s["acc_norm"] <= FP16_RANGE[1]:
+        raise SystemExit(f"FP16 acc_norm {s['acc_norm']:.4f} outside {FP16_RANGE}: check the harness first")
     config = dict(src["config"])
     config["meta"] = {
-        **(src["config"].get("meta") or {}),
+        "source_meta": src["config"].get("meta") or {},  # describes the WikiText run, not this one
         "setup": name,
         "source_run_id": src["run_id"],
         "source_method": src["method"],
@@ -84,7 +88,7 @@ def score_setup(name: str, src: dict, ev, limit, batch_size, score_fn) -> RunRec
     return RunRecord(
         method=src["method"],
         evaluator="torch",
-        budget_frac=src["budget_frac"],
+        budget_frac=0.0 if name == "fp16" else BUDGET,
         seed=src["seed"],
         split="hellaswag",
         ppl=src["ppl"],  # the source row's WikiText-2 val perplexity, for reference
@@ -92,7 +96,10 @@ def score_setup(name: str, src: dict, ev, limit, batch_size, score_fn) -> RunRec
         config=config,
         hellaswag_acc=s["acc_norm"],
         is_final=True,
-        notes=f"HellaSwag zero-shot acc_norm, {s['n_questions']} questions; ppl copied from {src['run_id']}",
+        notes=(
+            f"HellaSwag zero-shot acc_norm, {s['n_questions']} questions; ppl copied from {src['run_id']}"
+            + ("; 1 seed, best of 3 RL seeds by val ppl" if name == "rl_joint" else "")
+        ),
     )
 
 

@@ -26,7 +26,7 @@ class FakeEv:
 
 
 def fake_score(model, tok, limit=None, batch_size=16):
-    return {"acc_norm": 0.5, "acc_norm_stderr": 0.005, "acc": 0.4, "acc_stderr": 0.005, "n_questions": limit}
+    return {"acc_norm": 0.59, "acc_norm_stderr": 0.005, "acc": 0.4, "acc_stderr": 0.005, "n_questions": limit}
 
 
 def test_sources_pick_committed_rows_and_best_rl_seed():
@@ -44,7 +44,7 @@ def test_main_writes_rows_builds_quantized_models_and_resumes(tmp_path):
     assert len(recs) == 5 and len(ev.built) == 4  # FP16 uses the unquantized base model
     rows = [json.loads(line) for line in out.read_text().splitlines()]
     assert {r["config"]["meta"]["setup"] for r in rows} == set(rh.SOURCES)
-    assert all(r["split"] == "hellaswag" and r["hellaswag_acc"] == 0.5 for r in rows)
+    assert all(r["split"] == "hellaswag" and r["hellaswag_acc"] == 0.59 for r in rows)
     meta = [r["config"]["meta"] for r in rows]
     assert all(m["limit"] == 20 and m["gpu"] == "Tesla T4" and m["batch_size"] == 16 for m in meta)
     # resume: same limit skips everything; a different limit scores again
@@ -72,3 +72,24 @@ def test_hellaswag_reads_lm_eval_results(monkeypatch):
     s = hellaswag("model", "tok")
     assert s["acc_norm"] == pytest.approx(0.59) and s["n_questions"] == N_QUESTIONS
     assert calls == {"tasks": ["hellaswag"], "num_fewshot": 0, "limit": None}
+
+
+def test_fp16_outside_published_range_stops_before_quantized_runs(tmp_path):
+    def bad(model, tok, limit=None, batch_size=16):
+        return {**fake_score(model, tok, limit), "acc_norm": 0.30}
+
+    ev = FakeEv()
+    with pytest.raises(SystemExit, match="outside"):
+        rh.main(["--out", str(tmp_path / "hs.jsonl")], ev=ev, score_fn=bad)
+    assert ev.built == []
+
+
+def test_committed_hellaswag_rows_score_every_setup_on_the_same_questions():
+    path = ROOT / "results/final_hellaswag.jsonl"
+    if not path.exists():
+        pytest.skip("no committed HellaSwag rows yet")
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    by_limit = {}
+    for r in rows:
+        by_limit.setdefault(r["config"]["meta"]["limit"], set()).add(r["config"]["meta"]["setup"])
+    assert any(setups == set(rh.SOURCES) for setups in by_limit.values()), by_limit
