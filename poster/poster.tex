@@ -46,7 +46,8 @@
 \begin{column}{0.30\paperwidth}
 \hd{Motivation}
 \headline{4-bit quantization cuts memory nearly 4x, and a few values carry most of the damage.}
-Rounding every weight and activation to 4 bits (W4A4) shrinks TinyLlama's linear layers from 1.9 GB to 0.5 GB. Perplexity rises from \ph{FP16 PPL} to \ph{W4A4 PPL}. Prior work keeps a small set of salient weight channels [3] or activation outliers [1,2] in FP16 to recover accuracy.
+% Committed WikiText-2 val rows (Tesla T4, batch 8): FP16 run_id=d9ca6d99 (10.2214), W4A4 run_id=e21e2183 (205.4044)
+Rounding every weight and activation to 4 bits (W4A4) shrinks TinyLlama's linear layers from 1.80 GiB to 491 MiB. WikiText-2 val perplexity rises from 10.22 to 205.4 (20.1$\times$). Prior work keeps a small set of salient weight channels [3] or activation outliers [1,2] in FP16 to recover accuracy.
 
 \headline{Where to spend a small FP16 budget is a combinatorial choice.}
 22 decoder blocks with 25 (weight, activation) settings each gives $25^{22}$ allocations. Allocations interact across layers, so per-layer greedy rules can miss good joint allocations.
@@ -72,9 +73,9 @@ We report the quality, memory and speed trade-off. We do not claim a new state-o
 \includegraphics[width=0.96\linewidth]{figures/fig_rl_loop.pdf}
 
 \begin{itemize}
-\item \textbf{State:} block index, weight and activation salience, previous action, remaining budget.
+\item \textbf{State:} block index, remaining budget pace, weight and activation salience, previous action, remaining budget.
 \item \textbf{Action:} one of 5 $\times$ 5 pairs, weight\_frac and act\_frac $\in \{0, 0.5, 1, 2, 4\}\%$. Infeasible actions are masked.
-\item \textbf{Reward:} $\log \mathrm{PPL}_{\mathrm{W4A4}} - \log \mathrm{PPL}$ on a fixed WikiText-2 validation subset, minus \ph{$\lambda$} $\times$ latency increase.
+\item \textbf{Reward:} $\log \mathrm{PPL}_{\mathrm{W4A4}} - \log \mathrm{PPL}$ on a fixed WikiText-2 validation subset ($\lambda = 0$; fake-quant latency is not a deployment metric).
 \item \textbf{Policy:} MaskablePPO (sb3-contrib). A deterministic controller handles calibration, caching, retries and promotion, but never chooses the allocation.
 \end{itemize}
 
@@ -84,11 +85,11 @@ We report the quality, memory and speed trade-off. We do not claim a new state-o
 \toprule
 Model & TinyLlama 1.1B, 22 blocks \\
 Quantization & W4 per-group (128), A4 per-token \\
-Budgets & 5\% and 10\% of W4A4 weight memory \\
+Budgets & 5\% / 10\% W4A4 (24.5 / 49.1 MiB; 512 tok/lin.) \\
 Calibration & 128 $\times$ 512-token C4 sequences \\
 RL reward & WikiText-2 validation subset \\
 Final selection & Full WikiText-2 validation \\
-Reported & WikiText-2 test (held out), HellaSwag \\
+Reported & WikiText-2 val (early) / test (final), HellaSwag \\
 \bottomrule
 \end{tabular}
 
@@ -99,7 +100,7 @@ Method & Role \\
 \midrule
 FP16 & upper bound \\
 Uniform W4A4 & no exceptions \\
-Static saliency & greedy, salience per byte \\
+Static saliency & greedy, $s\,\Delta\log(1{+}f/0.005)/\Delta\mathrm{B}$ \\
 Random valid & same number of evaluations as RL \\
 RL, weights only & ablation \\
 RL, activations only & ablation \\
@@ -114,30 +115,36 @@ RL, activations only & ablation \\
 % ---------------- Column 3: early results and next steps ----------------
 \begin{column}{0.30\paperwidth}
 \hd{Early results}
-\headline{\color{accent}[HEADLINE FROM REAL DATA, e.g. ``W4A4 triples perplexity; a 5\% FP16 budget recovers X\%'']}
-\includegraphics[width=0.96\linewidth]{figures/f3_methods_5pct.pdf}
+\headline{Paced 5\% RL (11.77) beats static (11.98), ties random (11.78), and trails uniform joint (11.58).}
+{\centering\includegraphics[width=0.68\linewidth]{figures/f3_methods_5pct.pdf}\par}
 
-\vspace{0.6em}
+\vspace{0.3em}
 \begin{tabular}{@{}lrr@{}}
 \toprule
-Method & WikiText-2 PPL & Exception MiB \\
+Method & val PPL & MiB \\
 \midrule
-FP16 & \ph{ } & n/a \\
-Uniform W4A4 & \ph{ } & 0 \\
-Static saliency, 5\% & \ph{ } & \ph{ } \\
-Random valid, 5\% & \ph{ } & \ph{ } \\
-Joint RL, 5\% (preliminary) & \ph{ } & \ph{ } \\
+% All rows Tesla T4, batch 8, 1 C4 calibration draw (b39c7c73...):
+% FP16 d9ca6d99; W4A4 e21e2183; Uniform joint 46cde15f; Static 6f3d7cf5;
+% Option B (a >= 0.5% floor, 3 seeds, 100 evals each):
+% Random: ca17bf13 (11.744), da310c2b (11.819), 191a08f1 (11.791) -> 11.78 +/- 0.04
+% Joint RL: 372b1cc3 (11.755), fe75461d (11.768), ef2cdf6b (11.799) -> 11.77 +/- 0.02
+FP16 & 10.22 & n/a \\
+Uniform W4A4 & 205.4 & 0 \\
+Uniform joint (0.5\% w, 1\% a) & 11.58 & 20.4 \\
+Static saliency, 5\% & 11.98 & 24.4 \\
+Random valid, 5\% (3 seeds) & 11.78 $\pm$ 0.04 & 24.5 \\
+Joint RL, 5\% (3 seeds, 100 eps) & 11.77 $\pm$ 0.02 & 24.4 \\
 \bottomrule
 \end{tabular}
 
-\vspace{0.4em}
-{\color{muted}\small Fake-quantized reference implementation. Latency is not a deployment measurement. \ph{N} seeds.}
+\vspace{0.2em}
+{\color{muted}\small Fake-quant reference (T4, bs 8, 1 C4 draw); latency not deployment. Random/RL: 3 seeds, 100 configs, $a \ge 0.5\%$ floor.}
 
 \hd{Next steps (to Dec 13)}
 \begin{itemize}
-\item 10\% budget, \ph{N} RL seeds, weight-only and activation-only ablations.
-\item HellaSwag for FP16, W4A4, static and final joint RL.
-\item Search cost: perplexity vs number of configs evaluated, RL vs random.
+\item 10\% budget, weight-only and activation-only RL ablations (3 seeds each).
+\item Held-out WikiText-2 test and HellaSwag for FP16, W4A4, static and joint RL.
+\item Search cost: PPL vs configs evaluated, RL vs matched random.
 \end{itemize}
 
 \hd{Risks}
@@ -151,7 +158,7 @@ RL instability (static and random remain complete baselines); limited Colab time
 [4] He et al. AMC. ECCV 2018. \quad
 [5] Zhang et al. TinyLlama. 2024.\par}
 \vspace{0.4em}
-{\color{muted}\small Code: \ph{github.com/am-sh-19/rl-mixed-precision-quant}}
+{\color{muted}\small Code: github.com/am-sh-19/rl-mixed-precision-quant}
 \end{column}
 
 \end{columns}
