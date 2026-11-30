@@ -52,6 +52,9 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "UniJointMiB": ("mib", ("46cde15f",), 1),
     "UniActPpl": ("ppl", ("dbc7819d",), 2),
     "RlVsUniJointPct": ("pct", ("46cde15f", "372b1cc3", "fe75461d", "ef2cdf6b"), 1),
+    # First B6 runs, no activation floor (min_act_frac=0.0), 1 seed each: kept and reported
+    "RlNoFloorPpl": ("ppl", ("07f448e1",), 2),
+    "RandNoFloorPpl": ("ppl", ("1a0527ef",), 2),
 }
 
 

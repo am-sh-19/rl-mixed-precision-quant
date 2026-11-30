@@ -26,8 +26,8 @@ INK, BODY, MUTED, ACCENT = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E06C3B"
 BARS = (
     ("per token,\nexact,\nout of scale", "TopkHalfValPpl", ACCENT),
     ("exact\nonly", "ExactOnlyHalfValPpl", MUTED),
-    ("out of\nscale only", "ScaleOnlyHalfValPpl", MUTED),
-    ("same channels\nevery token", "StaticHalfValPpl", MUTED),
+    ("out of\nscale\nonly", "ScaleOnlyHalfValPpl", MUTED),
+    ("same\nchannels,\nall tokens", "StaticHalfValPpl", MUTED),
 )
 
 plt.rcParams.update(
@@ -49,7 +49,7 @@ def ppl(rows: dict, macro: str) -> float:
 
 
 def mechanism_figure(rows: dict, out: Path) -> None:
-    fig, ax = plt.subplots(figsize=(6, 4.2))
+    fig, ax = plt.subplots(figsize=(6.6, 4.4))
     vals = [ppl(rows, m) for _, m, _ in BARS]
     bars = ax.bar([b[0] for b in BARS], vals, color=[b[2] for b in BARS], width=0.65)
     for bar, v in zip(bars, vals, strict=True):
@@ -63,9 +63,10 @@ def mechanism_figure(rows: dict, out: Path) -> None:
             color=INK,
             fontsize=12,
         )
-    fp16 = ppl(rows, "FpValPpl")
-    ax.axhline(fp16, color=MUTED, lw=1, ls=":")
-    ax.text(1.0, fp16, " FP16", color=MUTED, va="center", transform=ax.get_yaxis_transform())
+    for macro, label in (("FpValPpl", " FP16"), ("WFourAFourValPpl", " W4A4,\n no protection")):
+        y = ppl(rows, macro)
+        ax.axhline(y, color=MUTED, lw=1, ls=":")
+        ax.text(1.0, y, label, color=MUTED, va="center", transform=ax.get_yaxis_transform())
     ax.set_yscale("log")
     ax.minorticks_off()
     ticks = [t for t in (10, 30, 100, 300, 1000, 3000, 10000) if t <= max(vals) * 2]
