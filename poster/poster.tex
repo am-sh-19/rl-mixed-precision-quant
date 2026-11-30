@@ -10,7 +10,6 @@
 \usepackage{array}
 \usepackage{graphicx}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,calc,fit}
 \usepackage[most]{tcolorbox}
 
 \definecolor{ink}{HTML}{1F1F1F}
@@ -42,14 +41,6 @@
 \newcommand{\phfig}[2]{\colorbox{white}{\parbox[c][#2][c]{0.96\linewidth}{\centering\color{accent}\bfseries [#1]}}}
 \newcommand{\ours}[1]{{\color{accent}\bfseries #1}}
 
-\tikzset{
-  box/.style={draw=muted, line width=1.2pt, rounded corners=5pt, fill=white, align=center,
-    inner sep=7pt, font=\small},
-  q4/.style={box, draw=muted},
-  fp/.style={box, draw=accent, line width=2pt, text=accent},
-  arr/.style={-{Stealth[length=11pt]}, line width=1.6pt, draw=body},
-  lab/.style={font=\footnotesize, text=muted},
-}
 
 \input{numbers}
 
@@ -71,8 +62,8 @@
 \begin{column}{0.245\paperwidth}
 
 \begin{psec}{Motivation}
-\headline{W4A4 shrinks linear layers \nFpLinearGB{} $\to$ \nWFourLinearGB{} GB, but perplexity collapses, and activations are the cause.}
-\centering\includegraphics[width=0.92\linewidth]{figures/bits.pdf}\par\raggedright
+\headline{W4A4 shrinks linear layers \nFpLinearGB{} $\to$ \nWFourLinearGB{} GB, but perplexity goes from \nFpValPpl{} to \nWFourAFourValPpl, and activations are the cause.}
+\centering\includegraphics[width=0.9\linewidth]{figures/f1_precision_2x2.pdf}\par\raggedright
 Keeping a few values in higher precision [1,6,7], or rescaling [3], smoothing [2] or rotating [8] them, recovers most of the loss. Which values to keep, under a fixed memory budget, is an allocation problem.
 \end{psec}
 
@@ -92,7 +83,7 @@ LLM.int8() [1], Atom [6] & outlier activation channels; fixed rule \\
 \end{tabular}
 
 \vspace{0.6em}
-\textbf{Two exceptions, two cost models.} A weight channel is paid once; an activation outlier is runtime memory paid per token. Bit-width search has no such trade-off, and it makes the best split depend on context length (center).
+\textbf{Two exceptions, two cost models.} A weight channel is paid once; an activation outlier is runtime memory paid per token. Bit-width search has no such trade-off, and it makes the value of weight protection depend on how activation memory is counted (center).
 \end{psec}
 
 \begin{psec}{References}
@@ -109,33 +100,41 @@ LLM.int8() [1], Atom [6] & outlier activation channels; fixed rule \\
 
 \begin{hero}
 \raggedright
-{\color{accent}\Large\bfseries Results}\par\vspace{0.3em}
-{\color{ink}\fontsize{44}{54}\selectfont\bfseries The best split depends on context length.}\par\vspace{0.4em}
-{\color{ink}\large At short context, protect weights \emph{and} activations. Up to \nCtxFourTokens{} tokens, activations only. Beyond that, activation protection no longer fits a 5\% budget and perplexity jumps from \nCtxFourPpl{} to \nCtxBeyondPpl.}\par\vspace{0.5em}
-\centering\includegraphics[width=\linewidth]{figures/context.pdf}\par\raggedright
-{\small\color{muted} Best uniform split (same in every block) that fits the budget when activation outliers are charged for the given context. WikiText-2 validation, A3 grid, 1 deterministic run per cell.}
+{\color{accent}\Large\bfseries Results: 5\% FP16 budget}\par\vspace{0.3em}
+{\color{ink}\fontsize{58}{68}\selectfont\bfseries RL ties random; neither beats a uniform split.}\par\vspace{0.6em}
+\begin{minipage}[t]{0.44\linewidth}
+\begin{itemize}
+\item \textbf{Joint RL} \nRlMean{} $\pm$ \nRlSd{} and \textbf{random} \nRandMean{} $\pm$ \nRandSd: 3 seeds, 100 evaluations each, full budget.
+\item Both beat \textbf{static saliency} (\nStaticPpl) and the best \textbf{activation-only} split (\nUniActPpl).
+\item Both trail the \textbf{uniform split}, 0.5\% weights + 1\% activations in every block: \nUniJointPpl{} at \nUniJointMiB{} MiB. RL is \nRlVsUniJointPct\% worse while using more memory.
+\item \textbf{So:} at this budget and grid, per-block allocation found no gain over one well-chosen uniform split.
+\end{itemize}
+\vspace{0.4em}
+{\small\color{muted} WikiText-2 validation perplexity, Tesla T4, batch size 8. RL and random keep $\geq$0.5\% activations in every block; static has no floor.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.54\linewidth}
+\vspace{0pt}\centering\includegraphics[width=\linewidth]{figures/f3_methods_5pct.pdf}
+\end{minipage}
 \end{hero}
 
 \begin{columns}[T]
 \begin{column}{0.215\paperwidth}
-\begin{psec}{Where the budget goes}
-\headline{0.5\% of activations beats 0.5\% of weights, for fewer bytes.}
-\centering\includegraphics[width=\linewidth]{figures/budget.pdf}
+\begin{psec}{Weights earn budget only under some accounting}
+\headline{Charged per linear, the gain from weights fades by 1,024 tokens; with shared inputs stored once, it stays.}
+\centering\includegraphics[width=\linewidth]{figures/f4_accounting.pdf}
 \end{psec}
 \end{column}
 \begin{column}{0.215\paperwidth}
 \begin{psec}{Why the activation path works}
 \headline{Outliers must be chosen per token, kept exact, and removed from the scale.}
-\centering\includegraphics[width=\linewidth]{figures/mechanism.pdf}
+\centering\includegraphics[width=\linewidth]{figures/mechanism.pdf}\par\raggedright
+\vspace{0.3em}
+{\small W4A4 + 0.5\% activations, full validation. Removing either part loses almost all of the gain; a fixed calibrated channel set recovers only part of it.}
 \end{psec}
 \end{column}
 \end{columns}
 
-\begin{psec}{RL vs baselines}
-\phfig{FIGURE (C4, after B6): RL vs best uniform, static and random at 5\% and 10\%, \ph{N} seeds; FP16 and W4A4 reference lines}{9cm}
-\end{psec}
-
-{\small\color{muted} Simulated (fake) quantization; one Tesla T4, batch size 8. Cells chosen on validation: diagnostics, not test results. Batch size 8 $\to$ 1 moves protected configs by \nBatchShiftActPct\%, unprotected W4A4 by \nBatchShiftPct\%.}
+{\small\color{muted} Simulated (fake) quantization; Tesla T4, batch 8; 1 calibration draw. Uniform cells chosen on validation (diagnostics). Batch 8 $\to$ 1 moves protected configs \nBatchShiftActPct\%, unprotected W4A4 \nBatchShiftPct\%.}
 
 \end{column}
 
@@ -143,61 +142,29 @@ LLM.int8() [1], Atom [6] & outlier activation channels; fixed rule \\
 \begin{column}{0.245\paperwidth}
 
 \begin{psec}{Method: two FP16 paths per linear layer}
-\centering
-\resizebox{\linewidth}{!}{%
-\begin{tikzpicture}[font=\normalsize]
-  \node[box] (x) at (0,6.4) {activations\\$x$};
-  \node[box] (as) at (5.9,6.4) {top \texttt{act\_frac}\\of $|x|$,\\per token};
-  \node[q4] (xq) at (13.2,8.6) {INT4 inliers\\(scale without\\outliers)};
-  \node[fp] (xf) at (13.2,4.9) {FP16\\outliers};
-  \node[box] (w) at (0,0.2) {weights\\$W$};
-  \node[box] (ws) at (5.9,0.2) {top \texttt{weight\_frac}\\channels\\by salience};
-  \node[q4] (wq) at (13.2,2.0) {INT4 weights\\(group 128)};
-  \node[fp] (wf) at (13.2,-1.9) {FP16 weight\\columns};
-  \node[box, fill=panel, minimum height=2.2cm] (mm) at (19.6,3.4) {matmul};
-  \node[box] (y) at (22.8,3.4) {$y$};
-  \draw[arr] (x) -- (as); \draw[arr] (as.east) -- (xq.west); \draw[arr] (as.east) -- (xf.west);
-  \draw[arr] (w) -- (ws); \draw[arr] (ws.east) -- (wq.west); \draw[arr] (ws.east) -- (wf.west);
-  \foreach \n in {xq,xf,wq,wf} \draw[arr] (\n.east) -- (mm.west);
-  \draw[arr] (mm) -- (y);
-\end{tikzpicture}}\par\raggedright
-\vspace{0.4em}
-Orange = paid from the FP16 budget. Weight channels are fixed after calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token.
+\centering\includegraphics[width=\linewidth]{figures/fig_exception_paths.pdf}\par\raggedright
+\vspace{0.3em}
+Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token.
 \end{psec}
 
 \begin{psec}{Method: RL allocation}
-\centering
-\resizebox{\linewidth}{!}{%
-\begin{tikzpicture}[font=\normalsize]
-  \node[box, fill=tint, draw=accent, line width=2pt] (pi) at (0,4.6) {PPO policy\\(action masking)};
-  \foreach \i/\t in {1/1,2/2,3/3,4/$\cdots$,5/22}
-    \node[box, minimum width=2.1cm, minimum height=1.8cm] (b\i) at ({(\i-1)*3.0},0) {\t};
-  \node[box] (ev) at (17.6,0) {val-subset\\perplexity};
-  \draw[arr] (pi.south) -- node[lab, right, align=left] {one (\texttt{weight\_frac}, \texttt{act\_frac})\\pair per block} (b1.north);
-  \foreach \i/\j in {1/2,2/3,3/4,4/5} \draw[arr] (b\i) -- (b\j);
-  \draw[arr] (b5) -- (ev);
-  \draw[arr, draw=accent] (ev.north) |- node[lab, pos=0.75, above, text=accent] {reward after block 22} (pi.east);
-  \node[lab, below=8pt of b3] {budget left shrinks block by block; over-budget pairs are masked};
-\end{tikzpicture}}\par\raggedright
-\vspace{0.4em}
-\textbf{State:} block, salience, previous action, budget left.
-\textbf{Action:} 25 pairs from $\{0, 0.5, 1, 2, 4\}\%$.
-\textbf{Reward:} $\log \mathrm{PPL}_{\mathrm{W4A4}} - \log \mathrm{PPL}$, minus \ph{$\lambda$} $\times$ latency.
+\centering\includegraphics[width=\linewidth]{figures/fig_rl_loop.pdf}\par\raggedright
+\vspace{0.3em}
+\textbf{As run:} reward is measured against uniform 0.5\% activations, with no latency term ($\lambda = 0$); MaskablePPO.
 \end{psec}
 
 \begin{psec}{Evaluation setup}
 \begin{itemize}
-\item Same calibration (128 $\times$ 512 C4 tokens), budget (5\%, 10\% of W4A4 weights) and evaluation count for every method.
-\item Search on a WikiText-2 validation subset; select on full validation; \textbf{test scored once}, on selected configs only.
-\item Bar for RL: beat the best uniform split by $>$1\% over $\geq$3 seeds.
-\item Activation outliers charged per linear for one 512-token sequence.
+\item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
+\item Search on a validation subset, report full validation; \textbf{test held out} for final configs.
+\item Bar for RL: beat the best uniform split by $>$1\% over 3 seeds. \textbf{Not met.}
 \end{itemize}
 \end{psec}
 
 \begin{psec}{Next steps}
 \begin{itemize}
-\item 10\% budget, RL seeds, weights-only and activations-only RL ablations.
-\item External W4A4 reference (SmoothQuant or QuaRot); HellaSwag.
+\item RL ablations, 10\% budget, longer search to diagnose the tie.
+\item Test-split scores, HellaSwag, SmoothQuant or QuaRot reference.
 \end{itemize}
 \end{psec}
 

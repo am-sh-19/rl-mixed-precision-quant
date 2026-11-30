@@ -26,24 +26,21 @@ def test_refuses_missing_and_stub_rows():
         pn.value("ppl", ("s",), {"s": row("s", 1.0, "stub")})
 
 
+def test_mean_sd_and_pct_over_seeds():
+    rows = {k: row(k, v) for k, v in {"r": 10.0, "a": 11.0, "b": 13.0}.items()}
+    assert pn.value("mean", ("a", "b"), rows) == 12.0
+    assert pn.value("sd", ("a", "b"), rows) == pytest.approx(2**0.5)
+    assert pn.value("pct", ("r", "a", "b"), rows) == pytest.approx(20.0)
+
+
 def test_mib():
     assert pn.value("mib", ("a",), {"a": {**row("a", 1.0), "exception_bytes": 2**21}}) == 2.0
 
 
 def test_committed_numbers_render_and_are_current():
     text = pn.render(pn.load_rows())
-    assert text.count("\\newcommand") == len(pn.NUMBERS) + len(pn.ACCOUNTING) + 5 * len(
-        pn.BEST_UNIFORM_CONTEXTS
-    )
+    assert text.count("\\newcommand") == len(pn.NUMBERS) + len(pn.ACCOUNTING)
     assert (ROOT / "poster/numbers.tex").read_text() == text, "rerun scripts/poster_numbers.py"
-
-
-def test_uniform_bytes_matches_committed_rows():
-    rows = pn.load_rows()
-    for rid in ("2b806bf0", "305a1f3f", "98c78786", "46cde15f"):
-        m = rows[rid]["config"]["meta"]
-        got = pn.uniform_bytes(m["weight_frac"], m["act_frac"], 512)
-        assert got == pytest.approx(rows[rid]["exception_bytes"])
 
 
 def test_poster_figures_render(tmp_path, monkeypatch):
@@ -55,9 +52,4 @@ def test_poster_figures_render(tmp_path, monkeypatch):
     real = pn.load_rows()
     monkeypatch.setattr(pf.pn, "load_rows", lambda: real)
     pf.main()
-    assert {p.name for p in (tmp_path / "poster/figures").iterdir()} == {
-        "context.pdf",
-        "bits.pdf",
-        "budget.pdf",
-        "mechanism.pdf",
-    }
+    assert {p.name for p in (tmp_path / "poster/figures").iterdir()} == {"mechanism.pdf"}
