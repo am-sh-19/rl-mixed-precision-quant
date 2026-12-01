@@ -127,11 +127,11 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \end{psec}
 \end{column}
 \begin{column}{0.215\paperwidth}
-\begin{psec}{Why the activation path works}
-\headline{The activation path needs outliers selected per token, kept exact, and removed from the scale.}
-\centering\includegraphics[width=\linewidth]{figures/mechanism.pdf}\par\raggedright
+\begin{psec}{The result holds on a real task}
+\headline{All three 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
+\centering\includegraphics[width=\linewidth]{figures/hellaswag.pdf}\par\raggedright
 \vspace{0.3em}
-{\small W4A4 + 0.5\% activations, full validation, 1 run each. Keeping outliers exact without removing them from the scale recovers little; removing them from the scale without keeping them exact is \nScaleOnlyVsNoneX$\times$ worse than no protection; using the same channels for every token takes \nStaticVsTopkMemX{} times the memory and recovers part of the loss. Per-token outliers follow LLM.int8() [1]: a baseline, not a contribution.}
+{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, one T4 session; error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL, the uniform split, and static are within \nHsRange{} points of one another, so this test does not separate them; all three remain clearly below FP16. RL uses the best of 3 seeds by validation perplexity.}
 \end{psec}
 \end{column}
 \end{columns}
@@ -146,27 +146,26 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \begin{psec}{Method: two FP16 paths per linear layer}
 \centering\includegraphics[width=\linewidth]{figures/fig_exception_paths.pdf}\par\raggedright
 \vspace{0.3em}
-Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token.
+Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token, kept exact and left out of the 4-bit scale (as in LLM.int8() [1]). Keeping them exact but inside the scale gives perplexity \nExactOnlyHalfValPpl{} instead of \nTopkHalfValPpl.
 \end{psec}
 
 \begin{psec}{Method: RL allocation}
 \centering\includegraphics[width=\linewidth]{figures/fig_rl_loop.pdf}\par\raggedright
 \vspace{0.3em}
-The reward has no latency term, and PPO updates the policy every 2 episodes.
+The reward has no latency term.
 \end{psec}
 
 \begin{psec}{Evaluation setup}
 \begin{itemize}
 \item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
-\item Search on a validation subset, report full validation; \textbf{test held out} for final configs.
-\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. This criterion was not met (the uniform reference came from an earlier session, and the \nRlVsUniJointPct\% gap is far above the \nBatchShiftActPct\% batch-size noise).
+\item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
+\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. It was not met: RL is \nRlVsUniJointPct\% worse, far above the \nBatchShiftActPct\% batch-size noise (the uniform reference came from an earlier session).
 \end{itemize}
 \end{psec}
 
 \begin{psec}{Next steps}
 \begin{itemize}
-\item RL ablations, 10\% budget, longer search to diagnose the tie.
-\item Test-split scores, HellaSwag, SmoothQuant or QuaRot reference.
+\item RL ablations, 10\% budget, longer search; test-split scores; all RL seeds on HellaSwag; a SmoothQuant or QuaRot reference.
 \end{itemize}
 \end{psec}
 
