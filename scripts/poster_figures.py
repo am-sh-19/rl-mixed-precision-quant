@@ -16,6 +16,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import poster_numbers as pn  # noqa: E402
@@ -62,6 +63,10 @@ def hellaswag_figure(rows: dict, out: Path) -> None:
     ax.set_xlabel("HellaSwag accuracy (%)")
     ax.set_title("Zero-shot accuracy by setup", loc="left", color=INK, fontsize=15, fontweight="bold")
     ax.tick_params(axis="y", length=0)
+    key = ((ACCENT, "RL search"), (BLUE, "fixed allocation"), (MUTED, "reference"))
+    ax.legend(
+        handles=[Patch(color=c, label=t) for c, t in key], loc="lower right", frameon=False, fontsize=11
+    )
     fig.tight_layout()
     fig.savefig(out, transparent=True)  # sits directly on the poster panel
 

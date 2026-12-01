@@ -28,6 +28,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
+from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import FixedLocator, MultipleLocator, NullFormatter, NullLocator
 
@@ -302,6 +303,14 @@ def f1_precision(refs, env, out_dir, log):
         log.append(("F1", name, SHOW, r["ppl"], r["run_id"]))
     fig, ax = new_fig(3.9)
     dot_plot(ax, items, top_pad=0.6)
+    key = ((ACCENT, "4-bit activations"), (MUTED, "16-bit activations"))
+    ax.legend(
+        handles=[Line2D([], [], ls="", marker="o", ms=10, color=c, label=t) for c, t in key],
+        loc="upper right",
+        frameon=False,
+        fontsize=SMALL,
+        handletextpad=0.2,
+    )
     foot = f"WikiText-2 val. {env[0]}, batch {env[1]}; 1 run each. (x) = multiple of FP16."
     finish(
         fig,
@@ -513,6 +522,22 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     dot_plot(ax, items[::-1], top_pad=0.6, refs=seeds, linear=(min(vals) - pad, max(vals) + 3 * pad))
     for y, ppls, colour in seed_dots:  # one small dot per seed, just under the mean
         ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=colour, zorder=2, linewidths=0)
+    key = (
+        (ACCENT, "RL search"),
+        (ACCENT_LIGHT, "random search"),
+        (BLUE, "fixed allocation"),
+        (MUTED, "control"),
+    )
+    ax.legend(
+        handles=[Line2D([], [], ls="", marker="o", ms=10, color=c, label=t) for c, t in key],
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=2,
+        frameon=False,
+        fontsize=SMALL,
+        handletextpad=0.2,
+        columnspacing=1.0,
+    )
     log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
     headline = f"Perplexity by method at a {pct(F3_BUDGET)} budget"
     search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
@@ -520,8 +545,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     # Caveats (selection split, search floor, environment) are in the poster caption, not repeated here.
     foot = (
         f"Off the axis: weight-only ({wo_cell}) {weight_only['ppl']:.2f}, FP16 {refs['fp16']['ppl']:.2f}, "
-        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Orange: search (RL; random lighter). "
-        "Blue: fixed allocations. Grey: control. Small dots: individual seeds."
+        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Small dots: individual seeds."
     )
     rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, _ in lines]
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
