@@ -63,7 +63,7 @@ def hellaswag_figure(rows: dict, out: Path) -> None:
     ax.set_title("Zero-shot accuracy by setup", loc="left", color=INK, fontsize=15, fontweight="bold")
     ax.tick_params(axis="y", length=0)
     fig.tight_layout()
-    fig.savefig(out)
+    fig.savefig(out, transparent=True)  # sits directly on the poster panel
 
 
 def main() -> None:

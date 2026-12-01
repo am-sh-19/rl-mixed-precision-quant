@@ -119,7 +119,7 @@ def finish(fig, headline, footnote, out_dir, name, rows):
             rotation=20,
         )
     stem = Path(out_dir) / (name + ("_STUB" if stub else ""))
-    for ext, kw in (("pdf", {}), ("png", {"dpi": 200})):
+    for ext, kw in (("pdf", {"transparent": True}), ("png", {"dpi": 200})):  # PDF sits on poster panels
         fig.savefig(f"{stem}.{ext}", **kw)
         print("wrote", f"{stem}.{ext}")
     plt.close(fig)
