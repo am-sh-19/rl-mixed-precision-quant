@@ -513,20 +513,11 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
     headline = f"Perplexity by method at a {pct(F3_BUDGET)} budget"
     search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
-    floors = sorted(
-        {
-            f
-            for r in search_rows_all
-            if (f := float((r["config"].get("meta") or {}).get("min_act_frac", 0.0))) > 0.0
-        }
-    )
-    floor_note = f" Search floor: a >= {', '.join(pct(f) for f in floors)}." if floors else ""
     wo_cell = base_entries[0][0].split("\n")[1]
+    # Caveats (selection split, search floor, environment) are in the poster caption, not repeated here.
     foot = (
         f"Off the axis: weight-only ({wo_cell}) {weight_only['ppl']:.2f}, FP16 {refs['fp16']['ppl']:.2f}, "
-        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Uniform: same fractions in all 22 blocks, "
-        "picked on val_subset (⊂ val, not held out). Random weights: channels drawn per linear, "
-        f"{len(randoms)} seeds, mean ± sd. Small dots: seeds.{floor_note} {note}"
+        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Small dots: individual seeds."
     )
     rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, _ in lines]
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)

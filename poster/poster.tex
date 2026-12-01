@@ -145,12 +145,12 @@ The reward has no latency term.
 \item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL spends its weight budget early and leaves the later blocks with no weight protection.
 \item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both methods.
 \end{itemize}
+\vspace{0.5em}
+{\small\color{body}\raggedright All numbers are WikiText-2 validation perplexity with simulated 4-bit quantization, on a Tesla T4. The budget is 5\% of the 4-bit weight memory (\nBudgetFiveMiB{} MiB); activation outliers are charged for one 512-token sequence in every linear layer. RL and random are required to keep at least 0.5\% activations in every block; static's allocation does so without the requirement. The uniform cells were chosen on the search subset and are also best on full validation. Changing the batch size moves these results by about \nBatchShiftActPct\%. The compute cost of picking outliers per token is not modelled.\par}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.53\linewidth}
 \vspace{0pt}\centering\includegraphics[width=\linewidth]{figures/f3_methods_5pct.pdf}
 \end{minipage}
-\par\vspace{0.6em}
-{\small\color{body} WikiText-2 validation perplexity; simulated (fake) quantization; Tesla T4, batch 8; 1 calibration draw. Budget: 5\% of 4-bit weight memory; activation outliers charged at 512 tokens, batch 1, per linear layer. Static's greedy also gives every block $\geq$0.5\% activations. Uniform cells chosen on the search subset (also best on full validation). Compute cost of per-token outlier selection is not modelled. On the search subset, batch 8 $\to$ 1 moves protected configs \nBatchShiftActPct\%, unprotected W4A4 \nBatchShiftPct\%.}
 \end{hero}\end{minipage}}%
 \setlength{\rowh}{\dimexpr\colh-\ht\herobox-\dp\herobox-\gap\relax}%
 \begin{minipage}[t][\colh][t]{\midw}\vspace{0pt}
@@ -158,7 +158,7 @@ The reward has no latency term.
 \begin{minipage}[t][\rowh][t]{\halfw}\vspace{0pt}
 \begin{psec}[height=\rowh, after skip=0pt]{Weight protection and memory accounting}
 \headline{When activation memory is charged per linear layer, the gain from weights fades as context grows; when shared inputs are stored once, the gain remains.}
-{\centering\includegraphics[width=0.88\linewidth]{figures/f4_accounting.pdf}\par}
+{\centering\includegraphics[width=0.95\linewidth]{figures/f4_accounting.pdf}\par}
 \end{psec}
 \end{minipage}%
 \hspace{\gap}%

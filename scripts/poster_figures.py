@@ -50,7 +50,7 @@ def hellaswag_figure(rows: dict, out: Path) -> None:
     accs = [pn.value("hs", (rid,), rows) for _, rid, _ in BARS]
     errs = [pn.value("hsse", (rid,), rows) for _, rid, _ in BARS]
     ys = list(range(len(BARS)))[::-1]
-    fig, ax = plt.subplots(figsize=(6.6, 4.2))
+    fig, ax = plt.subplots(figsize=(6.6, 5.6))
     ax.barh(ys, accs, xerr=errs, color=[b[2] for b in BARS], height=0.62, capsize=3)
     for y, a in zip(ys, accs, strict=True):
         ax.text(a + 2.2, y, f"{a:.1f}%", va="center", color=INK, fontsize=12)
