@@ -530,13 +530,14 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     )
     ax.legend(
         handles=[Line2D([], [], ls="", marker="o", ms=10, color=c, label=t) for c, t in key],
-        loc="upper center",
-        bbox_to_anchor=(0.5, -0.16),
-        ncol=2,
+        loc="upper right",  # right-aligned so the row extends left under the tick labels
+        bbox_to_anchor=(1.0, -0.16),
+        ncol=4,
         frameon=False,
         fontsize=SMALL,
-        handletextpad=0.2,
-        columnspacing=1.0,
+        handletextpad=0.1,
+        columnspacing=0.8,
+        markerscale=0.8,
     )
     log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
     headline = f"Perplexity by method at a {pct(F3_BUDGET)} budget"
