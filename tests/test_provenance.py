@@ -77,15 +77,21 @@ def test_the_exemptions_are_exact():
 
 def test_committed_quantized_rows_are_one_environment():
     """Every committed result file is one environment, except the one whose purpose is to compare two.
-    HellaSwag rows are their own table (another metric, one session): one environment among themselves."""
-    rows, mixed, hellaswag = [], [], []
+    HellaSwag and systems rows are their own tables (other metrics, batch sizes, sessions): each is one
+    environment among themselves."""
+    rows, mixed, hellaswag, systems = [], [], [], []
     for path in sorted((ROOT / "results").glob("final_*.jsonl")):
         loaded = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-        group = {"final_env_sensitivity.jsonl": mixed, "final_hellaswag.jsonl": hellaswag}
+        group = {
+            "final_env_sensitivity.jsonl": mixed,
+            "final_hellaswag.jsonl": hellaswag,
+            "final_systems.jsonl": systems,
+        }
         group.get(path.name, rows).extend(loaded)
     assert len(rows) > 300
     assert_one_environment(rows)
     assert_one_environment(hellaswag)
+    assert_one_environment(systems)
     if mixed:  # batch size 1 next to batch size 8: the guard must refuse it alongside anything else
         with pytest.raises(ValueError, match="evaluation environments"):
             assert_one_environment(rows + mixed)
