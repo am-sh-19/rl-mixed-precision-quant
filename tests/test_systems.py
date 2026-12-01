@@ -53,9 +53,9 @@ def fake_measure(model, ids, new_tokens=128, runs=10, pad_token_id=None):
         "new_tokens": new_tokens,
         "prompt_tokens": 512,
         "runs": runs,
-        "resident_bytes": 4e9,
-        "peak_bytes": 5e9,
+        "model_bytes": 4e9,
         "runtime_extra_bytes": 1e9,
+        "peak_mem_bytes": 5e9,
     }
 
 
@@ -67,7 +67,9 @@ def test_storage_fp16_vs_4bit():
     joint = rs.storage_bytes("uniform_joint", srcs["uniform_joint"], TOTAL)
     assert fp16 == TOTAL * 2
     assert w4 == pytest.approx(memory.w4a4_weight_bytes(TINYLLAMA) + 300_000_000 * 2)
-    assert joint == pytest.approx(w4 + srcs["uniform_joint"]["exception_bytes"])
+    weight_exc, act = rs.exception_split(rs.QuantConfig.from_dict(srcs["uniform_joint"]["config"]))
+    assert weight_exc + act == pytest.approx(srcs["uniform_joint"]["exception_bytes"])
+    assert joint == pytest.approx(w4 + weight_exc)  # activation outliers are runtime memory, not storage
 
 
 def test_main_writes_rows_and_resumes(tmp_path):
@@ -94,3 +96,13 @@ def test_main_writes_rows_and_resumes(tmp_path):
         )
         == 1
     )
+
+
+def test_unknown_setup_name_is_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        rs.main(
+            ["--out", str(tmp_path / "x.jsonl"), "--only", "fp61"],
+            ev=FakeEv(),
+            measure_fn=fake_measure,
+            prompt_ids="ids",
+        )

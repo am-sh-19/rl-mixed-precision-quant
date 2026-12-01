@@ -1,4 +1,4 @@
-"""C3: prefill latency, decode speed, GPU memory and storage for the poster/report setups.
+"""C3: time to first token, decode speed, GPU memory and storage for the poster/report setups.
 
     python scripts/run_systems.py                 # all five setups
     python scripts/run_systems.py --only fp16     # one setup
@@ -8,11 +8,13 @@ uniform W4A4, static, the best RL seed and the best uniform split. Prompt: the f
 tokens of WikiText-2 validation, batch 1; greedy generation of --new-tokens tokens; median of --runs.
 Rows go to results/final_systems.jsonl (append-only) with the source run_id and the GPU.
 
-Speed and memory are of the simulated quantization (FP16 weights rounded on the fly), so they are
-not a deployed 4-bit model's. storage_bytes is what a real format would store: 4-bit packed linears
-(memory.w4a4_weight_bytes) plus the FP16 exceptions (memory.exception_bytes), plus every
-unquantized parameter (embeddings, norms, LM head) in FP16; FP16 stores every parameter in FP16.
-Resumable: a setup already measured with the same settings in --out is skipped.
+Speed and memory are of the simulated quantization (weights rounded once but multiplied in FP16;
+activations fake-quantized per token), so they are not a deployed 4-bit model's; see eval/systems.py.
+storage_bytes is what a real format would store: 4-bit packed linears (memory.w4a4_weight_bytes), the
+FP16 weight-channel exceptions, and every unquantized parameter (embeddings, norms, LM head) in FP16;
+FP16 stores every parameter in FP16. Activation outliers are runtime memory, not storage: they are
+recorded separately as act_runtime_bytes (memory.py, one 512-token sequence).
+Resumable: a setup already measured with the same settings, GPU and torch in --out is skipped.
 """
 
 from __future__ import annotations
@@ -23,23 +25,32 @@ import sys
 from pathlib import Path
 
 from rlmpq import memory
-from rlmpq.config import TINYLLAMA, QuantConfig
+from rlmpq.config import TINYLLAMA, LayerAlloc, QuantConfig
 from rlmpq.results import RunRecord, log_result
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from run_hellaswag import SOURCES as SOURCE_NAMES  # noqa: E402
 from run_hellaswag import load_rows, sources  # noqa: E402  same five setups and source rows
+
+
+def exception_split(cfg: QuantConfig) -> tuple[float, float]:
+    """(weight-channel exception bytes, activation-outlier runtime bytes) of a config, per memory.py."""
+    w = sum(memory.layer_exception_bytes(cfg.model, LayerAlloc(a.weight_frac, 0.0)) for a in cfg.allocs)
+    act = sum(memory.layer_exception_bytes(cfg.model, LayerAlloc(0.0, a.act_frac)) for a in cfg.allocs)
+    return w, act
 
 
 def storage_bytes(name: str, src: dict, total_params: int) -> float:
     unquantized = (total_params - TINYLLAMA.quantized_params) * memory.FP16_BYTES
     if name == "fp16":
         return total_params * memory.FP16_BYTES
-    cfg = QuantConfig.from_dict(src["config"])
-    return memory.w4a4_weight_bytes(TINYLLAMA) + memory.exception_bytes(cfg) + unquantized
+    weight_exc, _ = exception_split(QuantConfig.from_dict(src["config"]))
+    return memory.w4a4_weight_bytes(TINYLLAMA) + weight_exc + unquantized
 
 
-def done(out_path: Path, settings: dict) -> set[str]:
+def done(out_path: Path, settings: dict, env: dict) -> set[str]:
+    """Source run_ids already measured with these settings on this GPU type and torch version."""
     if not out_path.exists():
         return set()
     rows = [json.loads(line) for line in out_path.read_text().splitlines() if line.strip()]
@@ -47,6 +58,7 @@ def done(out_path: Path, settings: dict) -> set[str]:
         r["config"]["meta"]["source_run_id"]
         for r in rows
         if all(r["config"]["meta"]["systems"].get(k) == v for k, v in settings.items())
+        and all(r["config"]["meta"].get(k) == env.get(k) for k in ("gpu", "torch"))
     }
 
 
@@ -56,7 +68,7 @@ def main(argv=None, ev=None, measure_fn=None, prompt_ids=None) -> list[RunRecord
     p.add_argument("--prompt-tokens", type=int, default=512)
     p.add_argument("--new-tokens", type=int, default=128)
     p.add_argument("--runs", type=int, default=10)
-    p.add_argument("--only", nargs="*", help="measure only these setups")
+    p.add_argument("--only", nargs="*", choices=list(SOURCE_NAMES), help="measure only these setups")
     a = p.parse_args(argv)
     if ev is None:
         from rlmpq.evaluator import get_evaluator
@@ -73,7 +85,7 @@ def main(argv=None, ev=None, measure_fn=None, prompt_ids=None) -> list[RunRecord
         prompt_ids = torch.tensor([ids], device=ev.device)
     total_params = sum(t.numel() for t in ev.base.parameters())
     settings = {"prompt_tokens": a.prompt_tokens, "new_tokens": a.new_tokens, "runs": a.runs}
-    skip = done(a.out, settings)
+    skip = done(a.out, settings, ev.env)
     written = []
     for name, src in sources(load_rows()).items():
         if a.only and name not in a.only:
@@ -93,6 +105,9 @@ def main(argv=None, ev=None, measure_fn=None, prompt_ids=None) -> list[RunRecord
             "source_method": src["method"],
             "systems": {**settings, **m},
             "storage_bytes": storage_bytes(name, src, total_params),
+            "act_runtime_bytes": 0.0
+            if name == "fp16"
+            else exception_split(QuantConfig.from_dict(src["config"]))[1],
             "batch_size": 1,
             **ev.env,
         }
@@ -107,17 +122,17 @@ def main(argv=None, ev=None, measure_fn=None, prompt_ids=None) -> list[RunRecord
             config=config,
             latency_ms=m["latency_ms"],
             tokens_per_s=m["tokens_per_s"],
-            peak_mem_bytes=m.get("peak_bytes"),
+            peak_mem_bytes=m.get("peak_mem_bytes"),  # this model's own tensors + extra during the runs
             is_final=True,
             notes=(
-                f"{ev.env.get('gpu')}; simulated quantization; prefill {a.prompt_tokens} tokens, "
+                f"{ev.env.get('gpu')}; simulated quantization; prompt {a.prompt_tokens} tokens, "
                 f"{a.new_tokens} new tokens, median of {a.runs}; ppl copied from {src['run_id']}"
             ),
         )
         log_result(rec, a.out)
         written.append(rec)
         print(
-            f"{name:14s} prefill {m['latency_ms']:.1f} ms  decode {m['tokens_per_s']:.1f} tok/s  "
+            f"{name:14s} first token {m['latency_ms']:.1f} ms  decode {m['tokens_per_s']:.1f} tok/s  "
             f"storage {config['meta']['storage_bytes'] / 2**30:.2f} GiB  {rec.run_id}"
         )
     return written
