@@ -88,7 +88,7 @@ def score_setup(name: str, src: dict, ev, limit, batch_size, score_fn) -> RunRec
     return RunRecord(
         method=src["method"],
         evaluator="torch",
-        budget_frac=0.0 if name == "fp16" else BUDGET,
+        budget_frac=0.0 if name in ("fp16", "uniform_w4a4") else BUDGET,  # W4A4 spends no budget
         seed=src["seed"],
         split="hellaswag",
         ppl=src["ppl"],  # the source row's WikiText-2 val perplexity, for reference
