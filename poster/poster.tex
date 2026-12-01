@@ -112,13 +112,20 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \end{minipage}}%
 \sbox{\rightbox}{\begin{minipage}[t]{\colw}\vspace{0pt}
 \begin{psec}{Method: two FP16 paths per linear layer}
-\fig{figures/fig_exception_paths.pdf}
-Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token, kept exact and left out of the 4-bit scale (as in LLM.int8() [1]). Keeping them exact but inside the scale gives perplexity \nExactOnlyHalfValPpl{} instead of \nTopkHalfValPpl.
+{\centering\includegraphics[width=0.85\linewidth]{figures/fig_exception_paths.pdf}\par}
+Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token, as in LLM.int8() [1]. Keeping outliers exact but inside the 4-bit scale gives perplexity \nExactOnlyHalfValPpl{} instead of \nTopkHalfValPpl.
 \end{psec}
 
 \begin{psec}{Method: RL allocation}
-\fig{figures/fig_rl_loop.pdf}
-The reward has no latency term.
+{\centering\includegraphics[width=0.88\linewidth]{figures/fig_rl_loop.pdf}\par}
+\end{psec}
+
+\begin{psec}{Evaluation setup}
+\begin{itemize}
+\item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
+\item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
+\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. It was not met: RL is \nRlVsUniJointPct\% worse.
+\end{itemize}
 \end{psec}
 \end{minipage}}%
 \noindent\hspace*{\pmargin}%
@@ -135,7 +142,7 @@ The reward has no latency term.
 \hspace{\gap}%
 % ================= Centre column: results =================
 \sbox{\herobox}{\begin{minipage}[t]{\midw}\begin{hero}
-{\color{accent}\Large\bfseries Results: 5\% FP16 budget}\par\vspace{0.4em}
+{\color{accent}\Large\bfseries Initial Results: 5\% FP16 budget}\par\vspace{0.4em}
 {\color{ink}\fontsize{58}{68}\selectfont\bfseries RL ties random; neither finds the better uniform split.}\par\vspace{0.6em}
 \begin{minipage}[t]{0.44\linewidth}
 \begin{itemize}
@@ -146,7 +153,7 @@ The reward has no latency term.
 \item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both methods.
 \end{itemize}
 \vspace{0.5em}
-{\small\color{body}\raggedright All numbers are WikiText-2 validation perplexity with simulated 4-bit quantization, on a Tesla T4. The budget is 5\% of the 4-bit weight memory (\nBudgetFiveMiB{} MiB); activation outliers are charged for one 512-token sequence in every linear layer. RL and random are required to keep at least 0.5\% activations in every block; static's allocation does so without the requirement. The uniform cells were chosen on the search subset and are also best on full validation. Changing the batch size moves these results by about \nBatchShiftActPct\%. The compute cost of picking outliers per token is not modelled.\par}
+{\small\color{body}\raggedright All numbers are WikiText-2 validation perplexity. The budget is 5\% of the 4-bit weight memory (\nBudgetFiveMiB{} MiB); activation outliers are charged for one 512-token sequence in every linear layer. RL and random are required to keep at least 0.5\% activations in every block; static's allocation does so without the requirement. The uniform cells were chosen on the search subset and are also best on full validation.\par}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.53\linewidth}
 \vspace{0pt}\centering\includegraphics[width=\linewidth]{figures/f3_methods_5pct.pdf}
@@ -174,11 +181,12 @@ The reward has no latency term.
 % ================= Right column: method, evaluation, next steps =================
 \begin{minipage}[t][\colh][t]{\colw}\vspace{0pt}
 \usebox{\rightbox}\par\nointerlineskip\vspace{\gap}
-\begin{psec}[height=\dimexpr\colh-\ht\rightbox-\dp\rightbox-\gap\relax, after skip=0pt]{Evaluation setup}
+\begin{psec}[height=\dimexpr\colh-\ht\rightbox-\dp\rightbox-\gap\relax, after skip=0pt]{Limitations}
 \begin{itemize}
-\item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
-\item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
-\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. It was not met: RL is \nRlVsUniJointPct\% worse, far above the \nBatchShiftActPct\% batch-size noise (the uniform reference came from an earlier session).
+\item Quantization is simulated on a Tesla T4, so the poster reports accuracy and memory, not inference speed.
+\item The budget counts memory only, not the extra compute of choosing outliers for every token.
+\item One calibration draw; the uniform reference was scored in an earlier session than RL. Changing the batch size shifts protected results by about \nBatchShiftActPct\%, well under the \nRlVsUniJointPct\% gap.
+\item HellaSwag reports only the best RL seed.
 \end{itemize}
 \end{psec}
 
