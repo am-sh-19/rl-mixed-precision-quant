@@ -12,8 +12,9 @@ Speed and memory are of the simulated quantization (weights rounded once but mul
 activations fake-quantized per token), so they are not a deployed 4-bit model's; see eval/systems.py.
 storage_bytes is what a real format would store: 4-bit packed linears (memory.w4a4_weight_bytes), the
 FP16 weight-channel exceptions, and every unquantized parameter (embeddings, norms, LM head) in FP16;
-FP16 stores every parameter in FP16. Activation outliers are runtime memory, not storage: they are
-recorded separately as act_runtime_bytes (memory.py, one 512-token sequence).
+FP16 stores every parameter in FP16. Activation outliers are not storage: act_runtime_bytes records
+the activation-exception budget charge from memory.py (one 512-token sequence, summed over every
+linear), an accounting number, not measured runtime memory (only one linear's outliers exist at a time).
 Resumable: a setup already measured with the same settings, GPU and torch in --out is skipped.
 """
 
@@ -127,6 +128,7 @@ def main(argv=None, ev=None, measure_fn=None, prompt_ids=None) -> list[RunRecord
             notes=(
                 f"{ev.env.get('gpu')}; simulated quantization; prompt {a.prompt_tokens} tokens, "
                 f"{a.new_tokens} new tokens, median of {a.runs}; ppl copied from {src['run_id']}"
+                + ("; 1 seed, best of 3 RL seeds by val ppl" if name == "rl_joint" else "")
             ),
         )
         log_result(rec, a.out)

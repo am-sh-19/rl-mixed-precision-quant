@@ -69,6 +69,7 @@ def measure(
                 full.append(t2 - t1)
     n_new = out.shape[1] - input_ids.shape[1]
     g1, g = statistics.median(first), statistics.median(full)
+    q1 = statistics.quantiles(first, n=4) if len(first) > 1 else [g1, g1, g1]
     res = {
         "prompt_tokens": int(input_ids.shape[1]),
         "new_tokens": int(n_new),
@@ -76,6 +77,7 @@ def measure(
         "latency_ms": 1000 * g1,
         "tokens_per_s": (n_new - 1) / max(g - g1, 1e-9),
         "generate_ms": 1000 * g,
+        "latency_ms_iqr": [1000 * q1[0], 1000 * q1[2]],  # spread over the runs, not only the median
         "model_bytes": model_bytes(model),
     }
     if cuda:
