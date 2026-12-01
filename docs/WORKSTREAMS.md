@@ -150,7 +150,7 @@ Decisions: **B-1** one action per block vs per linear, **B-2** `latency_weight=0
 | C3 | Latency, tokens/s, peak memory (`eval/systems.py`) | Steph | FP16 and W4A4 measured on one Colab GPU type | Sun 11/29 |
 | C4 | Figures (`scripts/make_figures.py`) | Amar | Main results figure from real rows | Mon 11/30 |
 | C5 | Method figures with A and B (two exception paths, RL loop) | Amar | In the poster | Sat 11/28 |
-| C6 | Content freeze, export PDF, submit to Canvas | Steph | Submitted | **Tue 12/1** (deadline Wed 12/2 23:59) |
+| C6 | Content freeze, export PDF, submit to Canvas | Steph | Submitted | **Wed 12/2**: freeze 1pm, Canvas deadline 23:59 |
 
 Reference rows for C4: `make_figures.py` takes the joint grid only from `results/final_joint_grid.jsonl`, the file `run_joint_grid.py --table` reads, so figures and table cite the same run_ids (other files reuse the method name `joint_grid` for other experiments, e.g. the batch-size rows in `final_env_sensitivity.jsonl`). It plots the one (GPU, batch size, torch, calibration draw) block there with all 25 cells on val_subset and val (`--env` picks one if several qualify). FP16 and uniform rows come from `final_fp16.jsonl` and `final_uniform_{w4a16,w16a4,w4a4}.jsonl`, from the grid's environment when they have it. F3 adds the seeded random-channel control (`joint_grid_random_layer`) at the uniform joint cell, and final rows of `static`, `random` and `rl_*` at the 5% budget on val from committed `results/final_<method>.jsonl` files (none yet); `runs.jsonl` is never read. Where a file repeats a configuration the latest row by timestamp wins (`results.latest_row`). Every perplexity shown is WikiText-2 val; every grid cell is chosen on val_subset (best feasible under `memory.budget_bytes`), then its val value is shown (val_subset is part of val, so it is not held out). A stub row in any file read stops the script unless `--allow-stub` (output watermarked and suffixed `_STUB`). Quantized rows must come from one (GPU, batch size, torch) environment unless `--allow-mixed-env`. The script prints every plotted number with its run_id.
 
@@ -165,9 +165,9 @@ Today is Thu 11/26 (Thanksgiving). The proposal's dates assumed work started 11/
 | Fri 11/27 | A1, A2 | B1, B2 | C1 |
 | Sat 11/28 | A3 | B3, B4 | C5 |
 | Sun 11/29 | A4, A5, A6 | B4, B5 | C2, C3 |
-| Mon 11/30 | Support integration | B6 | C4. **Content freeze 9pm** |
-| Tue 12/1 | Review | Review | Export, submit PDF |
-| Wed 12/2 | | | Canvas deadline 23:59 |
+| Mon 11/30 | Support integration | B6 | C4 |
+| Tue 12/1 | Review | Review | Poster updates |
+| Wed 12/2 | | | **Content freeze 1pm**; export and submit PDF; Canvas deadline 23:59 |
 | Dec 3-13 | Full runs, ablations, final report (due Dec 13 23:59) | | |
 
 ## What counts as "early findings" for the poster
