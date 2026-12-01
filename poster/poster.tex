@@ -121,13 +121,13 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 
 \begin{columns}[T]
 \begin{column}{0.215\paperwidth}
-\begin{psec}{Weights earn budget only under some accounting}
+\begin{psec}{Weight protection and memory accounting}
 \headline{When activation memory is charged per linear layer, the gain from weights fades as context grows; when shared inputs are stored once, the gain remains.}
 \centering\includegraphics[width=\linewidth]{figures/f4_accounting.pdf}
 \end{psec}
 \end{column}
 \begin{column}{0.215\paperwidth}
-\begin{psec}{The result holds on a real task}
+\begin{psec}{HellaSwag: real-task check}
 \headline{All three 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
 \centering\includegraphics[width=\linewidth]{figures/hellaswag.pdf}\par\raggedright
 \vspace{0.3em}

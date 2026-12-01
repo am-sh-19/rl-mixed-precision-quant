@@ -60,6 +60,7 @@ def hellaswag_figure(rows: dict, out: Path) -> None:
     ax.set_xlim(0, 72)
     ax.set_ylim(-0.6, len(BARS) - 0.1)
     ax.set_xlabel("HellaSwag accuracy (%)")
+    ax.set_title("Zero-shot accuracy by setup", loc="left", color=INK, fontsize=15, fontweight="bold")
     ax.tick_params(axis="y", length=0)
     fig.tight_layout()
     fig.savefig(out)

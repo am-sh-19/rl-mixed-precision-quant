@@ -303,7 +303,7 @@ def f1_precision(refs, env, out_dir, log):
     foot = f"WikiText-2 val. {env[0]}, batch {env[1]}; 1 run each. (x) = multiple of FP16."
     finish(
         fig,
-        "Activation quantization causes the damage",
+        "Perplexity by precision",
         foot,
         out_dir,
         "f1_precision_2x2",
@@ -419,7 +419,7 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
     )
     finish(
         fig,
-        "Activation protection drives most of the drop",
+        "Validation perplexity over the weight and activation grid",
         foot,
         out_dir,
         "f2_joint_grid",
@@ -511,21 +511,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     for y, ppls in seed_dots:  # one small dot per seed, just under the mean
         ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=MUTED, zorder=2, linewidths=0)
     log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
-    jnt = grid_show[jcell]["ppl"]
-    means = {tick.split("\n")[0]: ppl for tick, ppl, _, seeds_ in method_entries if seeds_ is not None}
-    rl, rnd = means.get(LABEL["rl_joint"]), means.get(LABEL["random"])
-    if rl is not None and rnd is not None:
-        if abs(rl - rnd) < 0.01 * rnd:
-            tie = "RL ties random"
-        else:
-            tie = "RL beats random" if rl < rnd else "random beats RL"
-        if jnt < min(rl, rnd):
-            verdict = "neither finds the better uniform split"
-        else:
-            verdict = "search beats the uniform split"
-        headline = f"At {pct(F3_BUDGET)}, {tie}; {verdict}"
-    else:
-        headline = f"At {pct(F3_BUDGET)}: search methods vs the best uniform cells"
+    headline = f"Perplexity by method at a {pct(F3_BUDGET)} budget"
     search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
     floors = sorted(
         {
@@ -634,7 +620,7 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
     foot = f"Best feasible cells picked on val_subset; only the bytes are re-costed. {note}"
     finish(
         fig,
-        "Joint's edge depends on outlier accounting",
+        "Gain from weight protection by context length",
         foot,
         out_dir,
         "f4_accounting",
