@@ -1,9 +1,9 @@
-"""Poster figure for the A4 activation-path dissection, from committed rows, in the poster's colours.
+"""Poster HellaSwag chart from committed rows, in the poster's colours.
 
-    python scripts/poster_figures.py     # writes poster/figures/mechanism.pdf
+    python scripts/poster_figures.py     # writes poster/figures/hellaswag.pdf
 
-Bars use the run_ids in poster_numbers.NUMBERS, so figure and text cite the same rows
-(full validation, 1 deterministic run each). The other poster figures (F1-F4) come from
+Bars use committed run_ids, the same rows poster_numbers.NUMBERS cites in the text (zero-shot
+acc_norm, full validation split, one T4 session). The other poster figures (F1-F4) come from
 make_figures.py and the method diagrams from poster/figures/*.tex.
 """
 
@@ -16,18 +16,21 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import poster_numbers as pn  # noqa: E402
 
-INK, BODY, MUTED, ACCENT = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E06C3B"
+INK, BODY, MUTED, ACCENT, BLUE = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E06C3B", "#2F6DB5"
+CHANCE = 25.0  # four endings per question
 
-# (label, macro, colour); the first bar is the full mechanism, the rest remove one part of it
+# (label, run_id, colour), top to bottom; as in F3: RL orange, fixed allocations blue, references grey
 BARS = (
-    ("per token,\nexact,\nout of scale", "TopkHalfValPpl", ACCENT),
-    ("exact\nonly", "ExactOnlyHalfValPpl", MUTED),
-    ("out of\nscale\nonly", "ScaleOnlyHalfValPpl", MUTED),
-    ("same\nchannels,\nall tokens", "StaticHalfValPpl", MUTED),
+    ("FP16", "1766273a", MUTED),
+    ("RL, best of 3 seeds", "345110f3", ACCENT),
+    ("Uniform split", "a30c563c", BLUE),
+    ("Static saliency", "e44735a5", BLUE),
+    ("W4A4, no protection", "420c4cbf", MUTED),
 )
 
 plt.rcParams.update(
@@ -44,45 +47,35 @@ plt.rcParams.update(
 )
 
 
-def ppl(rows: dict, macro: str) -> float:
-    return pn.value(*pn.NUMBERS[macro][:2], rows)
-
-
-def mechanism_figure(rows: dict, out: Path) -> None:
-    fig, ax = plt.subplots(figsize=(6.6, 4.4))
-    vals = [ppl(rows, m) for _, m, _ in BARS]
-    bars = ax.bar([b[0] for b in BARS], vals, color=[b[2] for b in BARS], width=0.65)
-    for bar, v in zip(bars, vals, strict=True):
-        ax.annotate(
-            f"{v:,.1f}" if v < 100 else f"{v:,.0f}",
-            (bar.get_x() + bar.get_width() / 2, v),
-            xytext=(0, 4),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-            color=INK,
-            fontsize=12,
-        )
-    for macro, label in (("FpValPpl", " FP16"), ("WFourAFourValPpl", " W4A4,\n no protection")):
-        y = ppl(rows, macro)
-        ax.axhline(y, color=MUTED, lw=1, ls=":")
-        ax.text(1.0, y, label, color=MUTED, va="center", transform=ax.get_yaxis_transform())
-    ax.set_yscale("log")
-    ax.minorticks_off()
-    ticks = [t for t in (10, 30, 100, 300, 1000, 3000, 10000) if t <= max(vals) * 2]
-    ax.set_yticks(ticks, [f"{t:,}" for t in ticks])
-    ax.set_ylim(min(vals) * 0.6, max(vals) * 2.2)
-    ax.set_ylabel("val perplexity")
-    ax.tick_params(axis="x", length=0)
+def hellaswag_figure(rows: dict, out: Path) -> None:
+    accs = [pn.value("hs", (rid,), rows) for _, rid, _ in BARS]
+    errs = [pn.value("hsse", (rid,), rows) for _, rid, _ in BARS]
+    ys = list(range(len(BARS)))[::-1]
+    fig, ax = plt.subplots(figsize=(6.6, 5.6))
+    ax.barh(ys, accs, xerr=errs, color=[b[2] for b in BARS], height=0.62, capsize=3)
+    for y, a in zip(ys, accs, strict=True):
+        ax.text(a + 2.2, y, f"{a:.1f}%", va="center", color=INK, fontsize=12)
+    ax.axvline(CHANCE, color=BODY, lw=1, ls=":")
+    ax.text(CHANCE, len(BARS) - 0.45, " chance (25%)", color=BODY, va="bottom", fontsize=11)
+    ax.set_yticks(ys, [b[0] for b in BARS])
+    ax.set_xlim(0, 72)
+    ax.set_ylim(-0.6, len(BARS) - 0.1)
+    ax.set_xlabel("HellaSwag accuracy (%)")
+    ax.set_title("Zero-shot accuracy by setup", loc="left", color=INK, fontsize=15, fontweight="bold")
+    ax.tick_params(axis="y", length=0)
+    key = ((ACCENT, "RL search"), (BLUE, "fixed allocation"), (MUTED, "reference"))
+    ax.legend(
+        handles=[Patch(color=c, label=t) for c, t in key], loc="lower right", frameon=False, fontsize=11
+    )
     fig.tight_layout()
-    fig.savefig(out)
+    fig.savefig(out, transparent=True)  # sits directly on the poster panel
 
 
 def main() -> None:
     out = pn.ROOT / "poster/figures"
     out.mkdir(exist_ok=True)
-    mechanism_figure(pn.load_rows(), out / "mechanism.pdf")
-    print(f"wrote {out / 'mechanism.pdf'}")
+    hellaswag_figure(pn.load_rows(), out / "hellaswag.pdf")
+    print(f"wrote {out / 'hellaswag.pdf'}")
 
 
 if __name__ == "__main__":

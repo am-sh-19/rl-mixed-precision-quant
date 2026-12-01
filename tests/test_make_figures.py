@@ -272,7 +272,7 @@ def test_multi_seed_search_aggregates_mean_sd_and_checks_env(results, no_render,
     rl_item = next(item for item in captured if item[0] == "Joint RL\n(3 seeds)")
     assert rl_item[1] == pytest.approx(12.0)
     assert rl_item[2] == "12.00 ± 1.00 (0.0 MiB)"
-    assert rl_item[3] is True
+    assert rl_item[3] == mod.ACCENT  # search methods are orange
 
     rows[2]["config"]["meta"]["gpu"] = "NVIDIA L4"
     _write(results / "final_rl_joint.jsonl", rows)

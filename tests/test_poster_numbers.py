@@ -52,4 +52,4 @@ def test_poster_figures_render(tmp_path, monkeypatch):
     real = pn.load_rows()
     monkeypatch.setattr(pf.pn, "load_rows", lambda: real)
     pf.main()
-    assert {p.name for p in (tmp_path / "poster/figures").iterdir()} == {"mechanism.pdf"}
+    assert {p.name for p in (tmp_path / "poster/figures").iterdir()} == {"hellaswag.pdf"}

@@ -3,7 +3,7 @@
 % Numbers come only from numbers.tex (scripts/poster_numbers.py) and figures/ from
 % scripts/poster_figures.py; never type a result here.
 \documentclass[final]{beamer}
-\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.24]{beamerposter} % 48 x 36 in
+\usepackage[orientation=landscape,size=custom,width=121.92,height=91.44,scale=1.18]{beamerposter} % 48 x 36 in
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{booktabs}
@@ -16,54 +16,71 @@
 \definecolor{body}{HTML}{4F4F4F}
 \definecolor{muted}{HTML}{8A8A8A}
 \definecolor{accent}{HTML}{E06C3B}
-\definecolor{blue}{HTML}{2F6DB5}
 \definecolor{tint}{HTML}{FBEDE6}
-\definecolor{panel}{HTML}{F4F4F1}
+\definecolor{panel}{HTML}{F6F6F4} % same grey as the method diagrams (figures/figstyle.tex)
 
 \setbeamercolor{normal text}{fg=body,bg=white}
 \setbeamercolor{structure}{fg=ink}
 \setbeamertemplate{navigation symbols}{}
 \setbeamertemplate{itemize items}{\color{accent}\textbullet}
+\setbeamersize{text margin left=0pt, text margin right=0pt}
 \setlength{\parskip}{0.45ex}
 
-% Section panel: grey card with an orange heading.
-\newtcolorbox{psec}[1]{enhanced, colback=panel, colframe=panel, boxrule=0pt, arc=8pt,
-  left=18pt, right=18pt, top=12pt, bottom=14pt, before skip=0pt, after skip=16pt,
-  fontupper=\normalsize\raggedright,
-  title={#1}, coltitle=accent, fonttitle=\Large\bfseries, colbacktitle=panel,
-  attach title to upper={\par\vspace{0.3em}}}
-% Hero panel: tinted card for the central finding.
-\newtcolorbox{hero}{enhanced, colback=tint, colframe=tint, boxrule=0pt, arc=8pt,
-  left=22pt, right=22pt, top=16pt, bottom=16pt, before skip=0pt, after skip=16pt}
+% ---------------- One spacing system ----------------
+% Page margin, gap between columns and between panels, and padding inside every panel.
+\newlength{\pmargin}\setlength{\pmargin}{1.8cm}
+\newlength{\gap}\setlength{\gap}{0.9cm}
+\newlength{\pad}\setlength{\pad}{0.7cm}
+\newlength{\contentw}\setlength{\contentw}{\dimexpr\paperwidth-2\pmargin\relax}
+\newlength{\colw}\setlength{\colw}{\dimexpr(\contentw-2\gap)*265/1000\relax}  % side columns
+\newlength{\midw}\setlength{\midw}{\dimexpr\contentw-2\colw-2\gap\relax}      % centre column
+\newlength{\halfw}\setlength{\halfw}{\dimexpr(\midw-\gap)/2\relax}             % centre sub-panels
+\newlength{\colh}\newlength{\rowh}
+\newlength{\topfix}\setlength{\topfix}{1.1cm} % beamer starts the frame this far above \pmargin; measured from the render
 
-\newcommand{\headline}[1]{{\color{ink}\large\bfseries #1}\par\vspace{0.3em}}
+% Section panel: grey card, orange title, the same padding everywhere. Optional arg: extra options.
+\newtcolorbox{psec}[2][]{enhanced, colback=panel, colframe=panel, boxrule=0pt, arc=8pt,
+  left=\pad, right=\pad, top=\pad, bottom=\pad, before skip=0pt, after skip=\gap,
+  fontupper=\normalsize\raggedright\setlength{\parskip}{0.45ex},
+  title={#2}, coltitle=accent, fonttitle=\Large\bfseries, colbacktitle=panel,
+  attach title to upper={\par\vspace{0.4em}}, #1}
+% Results panel: tinted card for the central finding.
+\newtcolorbox{hero}{enhanced, colback=tint, colframe=tint, boxrule=0pt, arc=8pt,
+  left=\pad, right=\pad, top=\pad, bottom=\pad, before skip=0pt, after skip=0pt,
+  fontupper=\normalsize\raggedright\setlength{\parskip}{0.45ex}}
+
+\newcommand{\headline}[1]{{\color{ink}\large\bfseries #1}\par\vspace{0.4em}}
 \newcommand{\ph}[1]{\colorbox{tint}{\color{accent}\bfseries [#1]}}
 \newcommand{\phfig}[2]{\colorbox{white}{\parbox[c][#2][c]{0.96\linewidth}{\centering\color{accent}\bfseries [#1]}}}
 \newcommand{\ours}[1]{{\color{accent}\bfseries #1}}
-
+\newcommand{\fig}[1]{\par\vspace{0.3em}{\centering\includegraphics[width=\linewidth]{#1}\par}\vspace{0.3em}}
 
 \input{numbers}
 
+\newsavebox{\headerbox}\newsavebox{\herobox}\newsavebox{\leftbox}\newsavebox{\rightbox}
+
 \begin{document}
 \begin{frame}[t]
+\setlength{\parskip}{0pt}% page-level stacking uses \gap only; panels set their own
 
-% ================= Header band =================
-\begin{tcolorbox}[enhanced, colback=ink, colframe=ink, boxrule=0pt, arc=0pt, width=\paperwidth,
-  enlarge left by=-0.015\paperwidth, left=0.03\paperwidth, right=0.03\paperwidth, top=28pt, bottom=26pt,
-  before skip=0pt, after skip=26pt]
-{\color{white}\fontsize{96}{110}\selectfont\bfseries RL-Guided Mixed-Precision Quantization}\par\vspace{0.35em}
+% ================= Header band (same width and left edge as the columns) =================
+\sbox{\headerbox}{\begin{tcolorbox}[enhanced, colback=ink, colframe=ink, boxrule=0pt, arc=8pt,
+  width=\contentw, left=\pad, right=\pad, top=0.8cm, bottom=0.8cm, before skip=0pt, after skip=0pt]
+{\color{white}\fontsize{88}{100}\selectfont\bfseries RLQ: RL-Guided Mixed-Precision Quantization}\par\vspace{0.35em}
 {\color{white!82!ink}\huge Splitting one FP16 budget between salient weight channels and per-token activation outliers in a 4-bit TinyLlama 1.1B}\par\vspace{0.6em}
 {\color{accent}\Large\bfseries Steph Xu \quad Amar Shah \quad Taylor Pearlman}{\color{white!70!ink}\Large \qquad MIT 6.5940 TinyML and Efficient Deep Learning, Fall 2026}
-\end{tcolorbox}
+\end{tcolorbox}}
+% column height: the page minus top margin, header, one gap and bottom margin
+\setlength{\colh}{\dimexpr\paperheight-2\pmargin-\gap-\ht\headerbox-\dp\headerbox\relax}
 
-\begin{columns}[T]
+\vspace*{\dimexpr\pmargin-\baselineskip+\topfix\relax}
+\noindent\hspace*{\pmargin}\usebox{\headerbox}\par\nointerlineskip
+\vspace{\gap}
 
-% ================= Left column: motivation, question, novelty =================
-\begin{column}{0.245\paperwidth}
-
+\sbox{\leftbox}{\begin{minipage}[t]{\colw}\vspace{0pt}
 \begin{psec}{Motivation}
 \headline{W4A4 shrinks linear layers \nFpLinearGB{} $\to$ \nWFourLinearGB{} GB, but perplexity goes from \nFpValPpl{} to \nWFourAFourValPpl, and activations are the cause.}
-\centering\includegraphics[width=0.9\linewidth]{figures/f1_precision_2x2.pdf}\par\raggedright
+{\centering\includegraphics[width=0.64\linewidth]{figures/f1_precision_2x2.pdf}\par}
 Keeping a few values in higher precision [1,6,7], or rescaling [3], smoothing [2,11] or rotating [8] them, recovers most of the loss. Which values to keep, under a fixed memory budget, is an allocation problem.
 \end{psec}
 
@@ -74,12 +91,13 @@ Keeping a few values in higher precision [1,6,7], or rescaling [3], smoothing [2
 \begin{psec}{Novelty}
 \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.38\linewidth}>{\raggedright\arraybackslash}p{0.58\linewidth}@{}}
 \toprule
-HAQ [4] & weight and activation bit widths per layer, by RL \\
+HAQ [4], ReLeQ [13] & weight and activation bit widths per layer, by RL \\
 AMC [5] & pruning ratio per layer, by RL \\
+AMQ [12] & LLM weight bit widths per layer, by AutoML search under a memory budget \\
 AWQ [3], SpQR [7] & salient weights; calibrated rule \\
 LLM.int8() [1], Atom [6] & outlier activation channels; fixed rule \\
 QUIK [10] & FP16 outlier features in weights and activations; fixed count per layer \\
-\ours{Ours} & \ours{one FP16 budget split between weight channels and per-token activation outliers, per block; RL, random and static tested against uniform} \\
+\ours{Our work} & \ours{one FP16 budget split per block between weight channels and per-token activation outliers, by RL} \\
 \bottomrule
 \end{tabular}
 
@@ -87,21 +105,45 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \textbf{Two exceptions, two cost models.} A weight channel costs bytes once; an activation outlier costs bytes per token. Whether protecting weights is worthwhile therefore depends on context length and on how activation memory is counted (center).
 \end{psec}
 
-\begin{psec}{References}
+\begin{psec}{Next steps}
+\begin{itemize}
+\item RL ablations, 10\% budget, longer search; test-split scores; all RL seeds on HellaSwag; a SmoothQuant or QuaRot reference.
+\end{itemize}
+\end{psec}
+\end{minipage}}%
+\sbox{\rightbox}{\begin{minipage}[t]{\colw}\vspace{0pt}
+\begin{psec}{Method: two FP16 paths per linear layer}
+{\centering\includegraphics[width=0.85\linewidth]{figures/fig_exception_paths.pdf}\par}
+Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token, as in LLM.int8() [1]. Keeping outliers exact but inside the 4-bit scale gives perplexity \nExactOnlyHalfValPpl{} instead of \nTopkHalfValPpl.
+\end{psec}
+
+\begin{psec}{Method: RL allocation}
+{\centering\includegraphics[width=0.88\linewidth]{figures/fig_rl_loop.pdf}\par}
+\end{psec}
+
+\begin{psec}{Evaluation setup}
+\begin{itemize}
+\item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
+\item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
+\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. It was not met: RL is \nRlVsUniJointPct\% worse.
+\end{itemize}
+\end{psec}
+\end{minipage}}%
+\noindent\hspace*{\pmargin}%
+% ================= Left column: motivation, question, novelty =================
+\begin{minipage}[t][\colh][t]{\colw}\vspace{0pt}
+\usebox{\leftbox}\par\nointerlineskip\vspace{\gap}
+\begin{psec}[height=\dimexpr\colh-\ht\leftbox-\dp\leftbox-\gap\relax, after skip=0pt]{References}
 {\scriptsize
-[1] Dettmers et al. LLM.int8(). NeurIPS 2022. [2] Xiao et al. SmoothQuant. ICML 2023. [3] Lin et al. AWQ. MLSys 2024. [4] Wang et al. HAQ. CVPR 2019. [5] He et al. AMC. ECCV 2018. [6] Zhao et al. Atom. MLSys 2024. [7] Dettmers et al. SpQR. ICLR 2024. [8] Ashkboos et al. QuaRot. NeurIPS 2024. [9] Zhang et al. TinyLlama. 2024. [10] Ashkboos et al. QUIK. EMNLP 2024. [11] Lin et al. QServe. MLSys 2025.\par}
+[1] Dettmers et al. LLM.int8(). NeurIPS 2022. [2] Xiao et al. SmoothQuant. ICML 2023. [3] Lin et al. AWQ. MLSys 2024. [4] Wang et al. HAQ. CVPR 2019. [5] He et al. AMC. ECCV 2018. [6] Zhao et al. Atom. MLSys 2024. [7] Dettmers et al. SpQR. ICLR 2024. [8] Ashkboos et al. QuaRot. NeurIPS 2024. [9] Zhang et al. TinyLlama. 2024. [10] Ashkboos et al. QUIK. EMNLP 2024. [11] Lin et al. QServe. MLSys 2025. [12] Lee et al. AMQ. EMNLP 2025. [13] Elthakeb et al. ReLeQ. IEEE Micro 2020.\par}
 \vspace{0.3em}
 {\small\color{body} Code: \texttt{github.com/am-sh-19/rl-mixed-precision-quant}}
 \end{psec}
-
-\end{column}
-
-% ================= Center column: results =================
-\begin{column}{0.44\paperwidth}
-
-\begin{hero}
-\raggedright
-{\color{accent}\Large\bfseries Results: 5\% FP16 budget}\par\vspace{0.3em}
+\end{minipage}%
+\hspace{\gap}%
+% ================= Centre column: results =================
+\sbox{\herobox}{\begin{minipage}[t]{\midw}\begin{hero}
+{\color{accent}\Large\bfseries Initial Results: 5\% FP16 budget}\par\vspace{0.4em}
 {\color{ink}\fontsize{58}{68}\selectfont\bfseries RL ties random; neither finds the better uniform split.}\par\vspace{0.6em}
 \begin{minipage}[t]{0.44\linewidth}
 \begin{itemize}
@@ -111,67 +153,45 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL spends its weight budget early and leaves the later blocks with no weight protection.
 \item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both methods.
 \end{itemize}
-\vspace{0.4em}
-{\small\color{body} WikiText-2 validation perplexity, Tesla T4, batch 8. Budget: 5\% of 4-bit weight memory; activation outliers charged at 512 tokens, batch 1, per linear layer. Static's greedy also gives every block $\geq$0.5\% activations. Compute cost of per-token outlier selection is not modelled.}
+\vspace{0.5em}
+{\small\color{body}\raggedright All numbers are WikiText-2 validation perplexity. The budget is 5\% of the 4-bit weight memory (\nBudgetFiveMiB{} MiB); activation outliers are charged for one 512-token sequence in every linear layer. RL and random are required to keep at least 0.5\% activations in every block; static's allocation does so without the requirement. The uniform cells were chosen on the search subset and are also best on full validation.\par}
 \end{minipage}\hfill
-\begin{minipage}[t]{0.54\linewidth}
+\begin{minipage}[t]{0.53\linewidth}
 \vspace{0pt}\centering\includegraphics[width=\linewidth]{figures/f3_methods_5pct.pdf}
 \end{minipage}
-\end{hero}
-
-\begin{columns}[T]
-\begin{column}{0.215\paperwidth}
-\begin{psec}{Weights earn budget only under some accounting}
+\end{hero}\end{minipage}}%
+\setlength{\rowh}{\dimexpr\colh-\ht\herobox-\dp\herobox-\gap\relax}%
+\begin{minipage}[t][\colh][t]{\midw}\vspace{0pt}
+\usebox{\herobox}\par\nointerlineskip\vspace{\gap}
+\begin{minipage}[t][\rowh][t]{\halfw}\vspace{0pt}
+\begin{psec}[height=\rowh, after skip=0pt]{Weight protection and memory accounting}
 \headline{When activation memory is charged per linear layer, the gain from weights fades as context grows; when shared inputs are stored once, the gain remains.}
-\centering\includegraphics[width=\linewidth]{figures/f4_accounting.pdf}
+{\centering\includegraphics[width=0.95\linewidth]{figures/f4_accounting.pdf}\par}
 \end{psec}
-\end{column}
-\begin{column}{0.215\paperwidth}
-\begin{psec}{Why the activation path works}
-\headline{The activation path needs outliers selected per token, kept exact, and removed from the scale.}
-\centering\includegraphics[width=\linewidth]{figures/mechanism.pdf}\par\raggedright
-\vspace{0.3em}
-{\small W4A4 + 0.5\% activations, full validation, 1 run each. Keeping outliers exact without removing them from the scale recovers little; removing them from the scale without keeping them exact is \nScaleOnlyVsNoneX$\times$ worse than no protection; using the same channels for every token takes \nStaticVsTopkMemX{} times the memory and recovers part of the loss. Per-token outliers follow LLM.int8() [1]: a baseline, not a contribution.}
+\end{minipage}%
+\hspace{\gap}%
+\begin{minipage}[t][\rowh][t]{\halfw}\vspace{0pt}
+\begin{psec}[height=\rowh, after skip=0pt]{HellaSwag: real-task check}
+\headline{All three 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
+\fig{figures/hellaswag.pdf}
+{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, one T4 session; error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL, the uniform split, and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference. RL uses the best of 3 seeds by validation perplexity.}
 \end{psec}
-\end{column}
-\end{columns}
-
-{\small\color{body} Simulated (fake) quantization; Tesla T4, batch 8; 1 calibration draw. Uniform cells chosen on the search subset (also best on full validation). On the search subset, batch 8 $\to$ 1 moves protected configs \nBatchShiftActPct\%, unprotected W4A4 \nBatchShiftPct\%.}
-
-\end{column}
-
+\end{minipage}
+\end{minipage}%
+\hspace{\gap}%
 % ================= Right column: method, evaluation, next steps =================
-\begin{column}{0.245\paperwidth}
-
-\begin{psec}{Method: two FP16 paths per linear layer}
-\centering\includegraphics[width=\linewidth]{figures/fig_exception_paths.pdf}\par\raggedright
-\vspace{0.3em}
-Orange = paid from the FP16 budget. Weight channels are chosen once from calibration ($\mathrm{mean}|x|\cdot\|W_{:,c}\|$); activation outliers are picked per token.
-\end{psec}
-
-\begin{psec}{Method: RL allocation}
-\centering\includegraphics[width=\linewidth]{figures/fig_rl_loop.pdf}\par\raggedright
-\vspace{0.3em}
-The reward has no latency term, and PPO updates the policy every 2 episodes.
-\end{psec}
-
-\begin{psec}{Evaluation setup}
+\begin{minipage}[t][\colh][t]{\colw}\vspace{0pt}
+\usebox{\rightbox}\par\nointerlineskip\vspace{\gap}
+\begin{psec}[height=\dimexpr\colh-\ht\rightbox-\dp\rightbox-\gap\relax, after skip=0pt]{Limitations}
 \begin{itemize}
-\item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
-\item Search on a validation subset, report full validation; \textbf{test held out} for final configs.
-\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. This criterion was not met (the uniform reference came from an earlier session, and the \nRlVsUniJointPct\% gap is far above the \nBatchShiftActPct\% batch-size noise).
+\item Quantization is simulated on a Tesla T4, so the poster reports accuracy and memory, not inference speed.
+\item The budget counts memory only, not the extra compute of choosing outliers for every token.
+\item One calibration draw; the uniform reference was scored in an earlier session than RL. Changing the batch size shifts protected results by about \nBatchShiftActPct\%, well under the \nRlVsUniJointPct\% gap.
+\item HellaSwag reports only the best RL seed.
 \end{itemize}
 \end{psec}
 
-\begin{psec}{Next steps}
-\begin{itemize}
-\item RL ablations, 10\% budget, longer search to diagnose the tie.
-\item Test-split scores, HellaSwag, SmoothQuant or QuaRot reference.
-\end{itemize}
-\end{psec}
+\end{minipage}
 
-\end{column}
-
-\end{columns}
 \end{frame}
 \end{document}
