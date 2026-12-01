@@ -131,7 +131,7 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \headline{All three 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
 \centering\includegraphics[width=\linewidth]{figures/hellaswag.pdf}\par\raggedright
 \vspace{0.3em}
-{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, one T4 session; error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL, the uniform split, and static are within \nHsRange{} points of one another, so this test does not separate them; all three remain clearly below FP16. RL uses the best of 3 seeds by validation perplexity.}
+{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, one T4 session; error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL, the uniform split, and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference. RL uses the best of 3 seeds by validation perplexity.}
 \end{psec}
 \end{column}
 \end{columns}

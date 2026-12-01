@@ -32,6 +32,8 @@ RANDOM_SEEDS = ("ca17bf13", "da310c2b", "191a08f1")
 #   xppl / xmib: ratio of the second row's ppl (or exception bytes) to the first's
 #   hs / hsse: HellaSwag acc_norm (or its standard error) of one row, in percent
 #   hsrange: max minus min HellaSwag acc_norm over the rows, in percentage points
+#   hsgap / hsgapz: first row's acc_norm minus the best of the others, in points / in standard
+#     errors of that difference (independent samples: sqrt(se_a^2 + se_b^2))
 # All rows: Tesla T4, batch size 8 unless noted, deterministic (1 run each).
 NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     # Motivation: FP16 vs W4A4, full WikiText-2 validation
@@ -62,6 +64,8 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "HsWFourAFour": ("hs", ("420c4cbf",), 1),
     "HsSe": ("hsse", ("1766273a",), 1),
     "HsRange": ("hsrange", ("345110f3", "a30c563c", "e44735a5"), 1),
+    "HsGap": ("hsgap", ("1766273a", "345110f3", "a30c563c", "e44735a5"), 1),
+    "HsGapZ": ("hsgapz", ("1766273a", "345110f3", "a30c563c", "e44735a5"), 1),
     # First B6 runs, no activation floor (min_act_frac=0.0), 1 seed each: kept and reported
     "RlNoFloorPpl": ("ppl", ("07f448e1",), 2),
     "RandNoFloorPpl": ("ppl", ("1a0527ef",), 2),
@@ -108,6 +112,13 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
     if kind == "hsrange":
         accs = [100 * x["hellaswag_acc"] for x in r]
         return max(accs) - min(accs)
+    if kind in ("hsgap", "hsgapz"):
+        best = max(r[1:], key=lambda x: x["hellaswag_acc"])
+        gap = 100 * (r[0]["hellaswag_acc"] - best["hellaswag_acc"])
+        if kind == "hsgap":
+            return gap
+        se = [100 * x["config"]["meta"]["hellaswag"]["acc_norm_stderr"] for x in (r[0], best)]
+        return gap / (se[0] ** 2 + se[1] ** 2) ** 0.5
     if kind == "xppl":
         return r[1]["ppl"] / r[0]["ppl"]
     if kind == "xmib":
