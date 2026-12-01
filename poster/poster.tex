@@ -93,10 +93,11 @@ Keeping a few values in higher precision [1,6,7], or rescaling [3], smoothing [2
 \toprule
 HAQ [4] & weight and activation bit widths per layer, by RL \\
 AMC [5] & pruning ratio per layer, by RL \\
+AMQ [12] & LLM weight bit widths per layer, by AutoML search under a memory budget \\
 AWQ [3], SpQR [7] & salient weights; calibrated rule \\
 LLM.int8() [1], Atom [6] & outlier activation channels; fixed rule \\
 QUIK [10] & FP16 outlier features in weights and activations; fixed count per layer \\
-\ours{This work} & \ours{one FP16 budget split between weight channels and per-token activation outliers, per block; RL, random and static tested against uniform} \\
+\ours{AEB (this work)} & \ours{one FP16 budget split per block between weight channels and per-token activation outliers, by RL} \\
 \bottomrule
 \end{tabular}
 
@@ -134,7 +135,7 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \usebox{\leftbox}\par\nointerlineskip\vspace{\gap}
 \begin{psec}[height=\dimexpr\colh-\ht\leftbox-\dp\leftbox-\gap\relax, after skip=0pt]{References}
 {\scriptsize
-[1] Dettmers et al. LLM.int8(). NeurIPS 2022. [2] Xiao et al. SmoothQuant. ICML 2023. [3] Lin et al. AWQ. MLSys 2024. [4] Wang et al. HAQ. CVPR 2019. [5] He et al. AMC. ECCV 2018. [6] Zhao et al. Atom. MLSys 2024. [7] Dettmers et al. SpQR. ICLR 2024. [8] Ashkboos et al. QuaRot. NeurIPS 2024. [9] Zhang et al. TinyLlama. 2024. [10] Ashkboos et al. QUIK. EMNLP 2024. [11] Lin et al. QServe. MLSys 2025.\par}
+[1] Dettmers et al. LLM.int8(). NeurIPS 2022. [2] Xiao et al. SmoothQuant. ICML 2023. [3] Lin et al. AWQ. MLSys 2024. [4] Wang et al. HAQ. CVPR 2019. [5] He et al. AMC. ECCV 2018. [6] Zhao et al. Atom. MLSys 2024. [7] Dettmers et al. SpQR. ICLR 2024. [8] Ashkboos et al. QuaRot. NeurIPS 2024. [9] Zhang et al. TinyLlama. 2024. [10] Ashkboos et al. QUIK. EMNLP 2024. [11] Lin et al. QServe. MLSys 2025. [12] Lee et al. AMQ. EMNLP 2025.\par}
 \vspace{0.3em}
 {\small\color{body} Code: \texttt{github.com/am-sh-19/rl-mixed-precision-quant}}
 \end{psec}
