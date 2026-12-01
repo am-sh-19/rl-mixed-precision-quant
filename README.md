@@ -1,4 +1,4 @@
-# RL-Guided Mixed-Precision Quantization
+# RLQ: RL-Guided Mixed-Precision Quantization
 
 MIT 6.5940 (TinyML and Efficient Deep Learning) final project. Team Quantum Waiters: Steph Xu, Amar Shah, Taylor Pearlman.
 
