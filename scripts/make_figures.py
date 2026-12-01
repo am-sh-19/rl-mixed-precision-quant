@@ -39,6 +39,7 @@ from rlmpq.results import git_dirty, latest_row, load_results
 
 INK, BODY, MUTED, GRID = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E6E6E3"
 ACCENT, OFF = "#E06C3B", "#F2F2EF"  # OFF: cells outside every budget
+ACCENT_LIGHT, BLUE = "#F0A57F", "#2F6DB5"  # F3: random search (light orange), fixed allocations (blue)
 SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
     "rl_joint": "Joint RL",
@@ -157,7 +158,8 @@ def dot_plot(ax, items, top_pad, refs=(), linear=None):
         ax.set_xlim(*linear)
     ys = range(len(items) - 1, -1, -1)
     for y, (_, x, text, hl) in zip(ys, items, strict=True):
-        ax.scatter(x, y, s=90, color=ACCENT if hl else MUTED, zorder=3, edgecolors="white", linewidths=1.5)
+        colour = hl if isinstance(hl, str) else (ACCENT if hl else MUTED)  # a colour, or highlight on/off
+        ax.scatter(x, y, s=90, color=colour, zorder=3, edgecolors="white", linewidths=1.5)
         value_label(ax, x, y, text)
     ax.set_yticks(list(ys), [i[0] for i in items], color=INK, fontsize=MAIN)
     ax.set_ylim(-0.6, len(items) - 1 + top_pad)
@@ -466,12 +468,11 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
                 log.append(("F3", f"{LABEL[m]}, seed {r['seed']}{suffix}", SHOW, r["ppl"], r["run_id"]))
             log.append(("F3", f"{LABEL[m]}: mean of {len(ppls)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
 
-    top = min([r["ppl"] for *_, r in base_entries] + [ppl for _, ppl, _, _ in method_entries])
     # Weight-only (far worse) goes in the footnote so the close methods get a linear axis.
     weight_only = base_entries[0][2]
     items = [
-        (tick, r["ppl"], f"{r['ppl']:.2f} ({r['exception_bytes'] / MIB:.1f} MiB, 1 run)", r["ppl"] == top)
-        for tick, _, r in base_entries[1:]
+        (tick, r["ppl"], f"{r['ppl']:.2f} ({r['exception_bytes'] / MIB:.1f} MiB, 1 run)", BLUE)
+        for tick, _, r in base_entries[1:]  # uniform cells: fixed allocations
     ]
     jcell = best["joint"]
     none = grid_show[(0.0, jcell[1])]  # the joint cell's activations alone: what random weights must beat
@@ -481,8 +482,8 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         rmean, rsd = statistics.mean(rp), statistics.stdev(rp)
         text = f"{rmean:.2f} ± {rsd:.2f} (w 0: {none['ppl']:.2f})"
         ry = 1  # bottom-up row, just under the uniform joint cell it controls for
-        items.insert(ry, ("Same cell,\nrandom weights", rmean, text, False))
-        seed_dots.append((ry, rp))
+        items.insert(ry, ("Same cell,\nrandom weights", rmean, text, MUTED))  # control
+        seed_dots.append((ry, rp, MUTED))
         log += [
             ("F3", f"random weights at the joint cell, seed {r['seed']}", SHOW, r["ppl"], r["run_id"])
             for r in randoms
@@ -498,18 +499,20 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
             )
         )
     for tick, ppl, text, seed_ppls in method_entries:
+        name = tick.split("\n")[0]  # search methods orange (random lighter), static blue
+        colour = {LABEL["random"]: ACCENT_LIGHT, LABEL["static"]: BLUE}.get(name, ACCENT)
         if seed_ppls is not None:
-            seed_dots.append((len(items), seed_ppls))
-        items.append((tick, ppl, text, ppl == top))
+            seed_dots.append((len(items), seed_ppls, colour))
+        items.append((tick, ppl, text, colour))
 
     lines = ((refs["fp16"], "FP16"), (refs["uniform_w4a4"], "Uniform W4A4"))
     fig, ax = new_fig(1.45 + 0.5 * len(items))
-    seeds = [p for _, ppls in seed_dots for p in ppls]
+    seeds = [p for _, ppls, _ in seed_dots for p in ppls]
     vals = [i[1] for i in items] + seeds
     pad = 0.12 * (max(vals) - min(vals))
     dot_plot(ax, items[::-1], top_pad=0.6, refs=seeds, linear=(min(vals) - pad, max(vals) + 3 * pad))
-    for y, ppls in seed_dots:  # one small dot per seed, just under the mean
-        ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=MUTED, zorder=2, linewidths=0)
+    for y, ppls, colour in seed_dots:  # one small dot per seed, just under the mean
+        ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=colour, zorder=2, linewidths=0)
     log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
     headline = f"Perplexity by method at a {pct(F3_BUDGET)} budget"
     search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
@@ -517,7 +520,8 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     # Caveats (selection split, search floor, environment) are in the poster caption, not repeated here.
     foot = (
         f"Off the axis: weight-only ({wo_cell}) {weight_only['ppl']:.2f}, FP16 {refs['fp16']['ppl']:.2f}, "
-        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Small dots: individual seeds."
+        f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Orange: search (RL; random lighter). "
+        "Blue: fixed allocations. Grey: control. Small dots: individual seeds."
     )
     rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, _ in lines]
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
