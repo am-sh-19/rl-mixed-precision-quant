@@ -92,7 +92,8 @@ def test_committed_hellaswag_rows_score_every_setup_on_the_same_questions():
     by_limit = {}
     for r in rows:
         by_limit.setdefault(r["config"]["meta"]["limit"], set()).add(r["config"]["meta"]["setup"])
-    assert any(setups == set(rh.SOURCES) for setups in by_limit.values()), by_limit
+    allowed = {*rh.SOURCES, *rh.EXTRA}
+    assert any(set(rh.SOURCES) <= setups <= allowed for setups in by_limit.values()), by_limit
 
 
 def test_rl_v2_is_scored_only_when_named(tmp_path):

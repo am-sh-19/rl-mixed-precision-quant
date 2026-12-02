@@ -174,9 +174,9 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \hspace{\gap}%
 \begin{minipage}[t][\rowh][t]{\halfw}\vspace{0pt}
 \begin{psec}[height=\rowh, after skip=0pt]{HellaSwag: real-task check}
-\headline{All three 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
+\headline{All four 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
 \fig{figures/hellaswag.pdf}
-{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, one T4 session; error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL, the uniform split, and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference.}
+{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, Tesla T4 (RL v2 in a later session); error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL v1, RL v2, the uniform split and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference.}
 \end{psec}
 \end{minipage}
 \end{minipage}%
@@ -189,7 +189,7 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \item Quantization is simulated on a Tesla T4, so the poster reports accuracy and memory, not inference speed.
 \item The budget counts memory only, not the extra compute of choosing outliers for every token.
 \item One calibration draw; the uniform reference was scored in an earlier session than RL. Changing the batch size shifts protected results by about \nBatchShiftActPct\%, well under the \nRlVsUniJointPct\% and \nRlVtwoVsUniPct\% gaps.
-\item HellaSwag covers only the best RL v1 seed, not RL v2.
+\item HellaSwag covers one seed each of RL v1 (best of 3) and RL v2.
 \end{itemize}
 \end{psec}
 

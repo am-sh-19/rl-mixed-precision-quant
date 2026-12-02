@@ -68,13 +68,14 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     # C2 HellaSwag, zero-shot acc_norm, full validation split (10,042 questions), Tesla T4, one session
     "HsFp": ("hs", ("1766273a",), 1),
     "HsRl": ("hs", ("345110f3",), 1),
+    "HsRlVtwo": ("hs", ("078d1a9c",), 1),  # RL v2, 1 seed, preliminary
     "HsUni": ("hs", ("a30c563c",), 1),
     "HsStatic": ("hs", ("e44735a5",), 1),
     "HsWFourAFour": ("hs", ("420c4cbf",), 1),
     "HsSe": ("hsse", ("1766273a",), 1),
-    "HsRange": ("hsrange", ("345110f3", "a30c563c", "e44735a5"), 1),
-    "HsGap": ("hsgap", ("1766273a", "345110f3", "a30c563c", "e44735a5"), 1),
-    "HsGapZ": ("hsgapz", ("1766273a", "345110f3", "a30c563c", "e44735a5"), 1),
+    "HsRange": ("hsrange", ("345110f3", "a30c563c", "e44735a5", "078d1a9c"), 1),
+    "HsGap": ("hsgap", ("1766273a", "345110f3", "a30c563c", "e44735a5", "078d1a9c"), 1),
+    "HsGapZ": ("hsgapz", ("1766273a", "345110f3", "a30c563c", "e44735a5", "078d1a9c"), 1),
     # First B6 runs, no activation floor (min_act_frac=0.0), 1 seed each: kept and reported
     "RlNoFloorPpl": ("ppl", ("07f448e1",), 2),
     "RandNoFloorPpl": ("ppl", ("1a0527ef",), 2),

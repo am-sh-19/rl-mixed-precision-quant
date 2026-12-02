@@ -28,6 +28,7 @@ CHANCE = 25.0  # four endings per question
 BARS = (
     ("FP16", "1766273a", MUTED),
     ("RL v1, best of 3 seeds", "345110f3", ACCENT),
+    ("RL v2, 1 seed, preliminary", "078d1a9c", ACCENT),
     ("Uniform split", "a30c563c", BLUE),
     ("Static saliency", "e44735a5", BLUE),
     ("W4A4, no protection", "420c4cbf", MUTED),
