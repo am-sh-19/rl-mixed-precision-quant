@@ -21,7 +21,7 @@ from matplotlib.patches import Patch  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import poster_numbers as pn  # noqa: E402
 
-INK, BODY, MUTED, ACCENT, BLUE = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E06C3B", "#2F6DB5"
+INK, BODY, MUTED, ACCENT, BLUE = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#F59C1E", "#1A86A8"
 CHANCE = 25.0  # four endings per question
 
 # (label, run_id, colour), top to bottom; as in F3: RL orange, fixed allocations blue, references grey

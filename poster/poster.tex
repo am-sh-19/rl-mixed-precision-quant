@@ -10,26 +10,31 @@
 \usepackage{array}
 \usepackage{graphicx}
 \usepackage{tikz}
+\usetikzlibrary{calc}
 \usepackage[most]{tcolorbox}
 
 \definecolor{ink}{HTML}{1F1F1F}
 \definecolor{body}{HTML}{4F4F4F}
 \definecolor{muted}{HTML}{8A8A8A}
-\definecolor{accent}{HTML}{E06C3B}
-\definecolor{tint}{HTML}{FBEDE6}
+% Palette from the group logo: blue, orange, green. Titles use a darker blue so they stay readable.
+\definecolor{lgoblue}{HTML}{44C5E1}
+\definecolor{lgoorange}{HTML}{F59C1E}
+\definecolor{lgogreen}{HTML}{B8D657}
+\definecolor{accent}{HTML}{1A86A8}
+\definecolor{tint}{HTML}{FEF4E4}
 \definecolor{panel}{HTML}{F6F6F4} % same grey as the method diagrams (figures/figstyle.tex)
 
 \setbeamercolor{normal text}{fg=body,bg=white}
 \setbeamercolor{structure}{fg=ink}
 \setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{itemize items}{\color{accent}\textbullet}
+\setbeamertemplate{itemize items}{\color{lgoorange}\textbullet}
 \setbeamersize{text margin left=0pt, text margin right=0pt}
 \setlength{\parskip}{0.45ex}
 
 % ---------------- One spacing system ----------------
 % Page margin, gap between columns and between panels, and padding inside every panel.
 \newlength{\pmargin}\setlength{\pmargin}{1.8cm}
-\newlength{\gap}\setlength{\gap}{0.9cm}
+\newlength{\gap}\setlength{\gap}{0.8cm}
 \newlength{\pad}\setlength{\pad}{0.7cm}
 \newlength{\contentw}\setlength{\contentw}{\dimexpr\paperwidth-2\pmargin\relax}
 \newlength{\colw}\setlength{\colw}{\dimexpr(\contentw-2\gap)*265/1000\relax}  % side columns
@@ -39,14 +44,16 @@
 \newlength{\topfix}\setlength{\topfix}{1.1cm} % beamer starts the frame this far above \pmargin; measured from the render
 
 % Section panel: grey card, orange title, the same padding everywhere. Optional arg: extra options.
-\newtcolorbox{psec}[2][]{enhanced, colback=panel, colframe=panel, boxrule=0pt, arc=8pt,
-  left=\pad, right=\pad, top=\pad, bottom=\pad, before skip=0pt, after skip=\gap,
+\newtcolorbox{psec}[2][]{enhanced, colback=panel, colframe=lgoblue, boxrule=2pt, arc=8pt,
+  left=\pad, right=\pad, top=0.5\pad, bottom=\pad, before skip=0pt, after skip=\gap,
   fontupper=\normalsize\raggedright\setlength{\parskip}{0.45ex},
-  title={#2}, coltitle=accent, fonttitle=\Large\bfseries, colbacktitle=panel,
-  attach title to upper={\par\vspace{0.4em}}, #1}
+  title={#2}, coltitle=ink, fonttitle=\Large\bfseries, colbacktitle=lgoblue, halign title=center,
+  toptitle=0.2cm, bottomtitle=0.2cm, #1}
 % Results panel: tinted card for the central finding.
-\newtcolorbox{hero}{enhanced, colback=tint, colframe=tint, boxrule=0pt, arc=8pt,
-  left=\pad, right=\pad, top=\pad, bottom=\pad, before skip=0pt, after skip=0pt,
+\newtcolorbox{hero}[1]{enhanced, colback=tint, colframe=lgoorange, boxrule=2pt, arc=8pt,
+  left=\pad, right=\pad, top=0.5\pad, bottom=\pad, before skip=0pt, after skip=0pt,
+  title={#1}, coltitle=ink, fonttitle=\Large\bfseries, colbacktitle=lgoorange, halign title=center,
+  toptitle=0.2cm, bottomtitle=0.2cm,
   fontupper=\normalsize\raggedright\setlength{\parskip}{0.45ex}}
 
 \newcommand{\headline}[1]{{\color{ink}\large\bfseries #1}\par\vspace{0.4em}}
@@ -65,10 +72,15 @@
 
 % ================= Header band (same width and left edge as the columns) =================
 \sbox{\headerbox}{\begin{tcolorbox}[enhanced, colback=ink, colframe=ink, boxrule=0pt, arc=8pt,
-  width=\contentw, left=\pad, right=\pad, top=0.8cm, bottom=0.8cm, before skip=0pt, after skip=0pt]
-{\color{white}\fontsize{88}{100}\selectfont\bfseries RLQ: RL-Guided Mixed-Precision Quantization}\par\vspace{0.35em}
+  width=\contentw, left=\pad, right=\pad, top=0.8cm, bottom=1.25cm, before skip=0pt, after skip=0pt,
+  overlay={\begin{scope}\clip[rounded corners=8pt] (frame.south west) rectangle (frame.north east);
+    \fill[lgogreen] (frame.south west) rectangle ([yshift=0.35cm]$(frame.south west)!1/3!(frame.south east)$);
+    \fill[lgoblue] ($(frame.south west)!1/3!(frame.south east)$) rectangle ([yshift=0.35cm]$(frame.south west)!2/3!(frame.south east)$);
+    \fill[lgoorange] ($(frame.south west)!2/3!(frame.south east)$) rectangle ([yshift=0.35cm]frame.south east);
+  \end{scope}}]
+{\color{white}\fontsize{88}{100}\selectfont\bfseries RLQ: RL-Guided Mixed-Precision Quantization}\hfill{\color{lgoblue}\fontsize{60}{70}\selectfont\bfseries Quantum Waiters}\par\vspace{0.35em}
 {\color{white!82!ink}\huge Splitting one FP16 budget between salient weight channels and per-token activation outliers in a 4-bit TinyLlama 1.1B}\par\vspace{0.6em}
-{\color{accent}\Large\bfseries Steph Xu \quad Amar Shah \quad Taylor Pearlman}{\color{white!70!ink}\Large \qquad MIT 6.5940 TinyML and Efficient Deep Learning, Fall 2026}
+{\color{lgoorange}\Large\bfseries Steph Xu \quad Amar Shah \quad Taylor Pearlman}{\color{white!70!ink}\Large \qquad MIT 6.5940 TinyML and Efficient Deep Learning, Fall 2026 \qquad Code: \texttt{github.com/am-sh-19/rl-mixed-precision-quant}}
 \end{tcolorbox}}
 % column height: the page minus top margin, header, one gap and bottom margin
 \setlength{\colh}{\dimexpr\paperheight-2\pmargin-\gap-\ht\headerbox-\dp\headerbox\relax}
@@ -135,16 +147,13 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \begin{minipage}[t][\colh][t]{\colw}\vspace{0pt}
 \usebox{\leftbox}\par\nointerlineskip\vspace{\gap}
 \begin{psec}[height=\dimexpr\colh-\ht\leftbox-\dp\leftbox-\gap\relax, after skip=0pt]{References}
-{\scriptsize
+{\tiny
 [1] Dettmers et al. LLM.int8(). NeurIPS 2022. [2] Xiao et al. SmoothQuant. ICML 2023. [3] Lin et al. AWQ. MLSys 2024. [4] Wang et al. HAQ. CVPR 2019. [5] He et al. AMC. ECCV 2018. [6] Zhao et al. Atom. MLSys 2024. [7] Dettmers et al. SpQR. ICLR 2024. [8] Ashkboos et al. QuaRot. NeurIPS 2024. [9] Zhang et al. TinyLlama. 2024. [10] Ashkboos et al. QUIK. EMNLP 2024. [11] Lin et al. QServe. MLSys 2025. [12] Lee et al. AMQ. EMNLP 2025. [13] Elthakeb et al. ReLeQ. IEEE Micro 2020.\par}
-\vspace{0.3em}
-{\small\color{body} Code: \texttt{github.com/am-sh-19/rl-mixed-precision-quant}}
 \end{psec}
 \end{minipage}%
 \hspace{\gap}%
 % ================= Centre column: results =================
-\sbox{\herobox}{\begin{minipage}[t]{\midw}\begin{hero}
-{\color{accent}\Large\bfseries Initial Results: 5\% FP16 budget}\par\vspace{0.4em}
+\sbox{\herobox}{\begin{minipage}[t]{\midw}\begin{hero}{Initial results: 5\% FP16 budget}
 {\color{ink}\fontsize{58}{68}\selectfont\bfseries RL v1 ties random; RL v2 has \nRlVtwoVsUniPct\% lower perplexity than the uniform split (1 seed, preliminary).}\par\vspace{0.6em}
 \begin{minipage}[t]{0.44\linewidth}
 \begin{itemize}

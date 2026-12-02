@@ -39,8 +39,8 @@ from rlmpq.memory import REF_TOKENS, budget_bytes, exception_bytes
 from rlmpq.results import git_dirty, latest_row, load_results
 
 INK, BODY, MUTED, GRID = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E6E6E3"
-ACCENT, OFF = "#E06C3B", "#F2F2EF"  # OFF: cells outside every budget
-ACCENT_LIGHT, BLUE = "#F0A57F", "#2F6DB5"  # F3: random search (light orange), fixed allocations (blue)
+ACCENT, OFF = "#F59C1E", "#F2F2EF"  # OFF: cells outside every budget
+ACCENT_LIGHT, BLUE = "#FACB86", "#1A86A8"  # F3: random search (light orange), fixed allocations (blue)
 SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
     "rl_joint": "RL v1",
