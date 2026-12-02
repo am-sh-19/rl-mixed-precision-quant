@@ -33,8 +33,9 @@ SOURCES = {
     "static": "6f3d7cf5",
     "rl_joint": None,  # filled with the best of RL_SEEDS
     "uniform_joint": "46cde15f",
-    "rl_anchored": "bac11966",  # RL v2, 1 seed (preliminary)
 }
+# scored only when named with --only, so the default run and run_systems.py keep the five setups above
+EXTRA = {"rl_anchored": "bac11966"}  # RL v2, 1 seed (preliminary)
 
 
 def load_rows() -> dict[str, dict]:
@@ -47,10 +48,10 @@ def load_rows() -> dict[str, dict]:
     return rows
 
 
-def sources(rows: dict[str, dict]) -> dict[str, dict]:
+def sources(rows: dict[str, dict], extra: bool = False) -> dict[str, dict]:
     """Setup name -> its source row. The RL seed is the one with the lowest val perplexity."""
     out = {}
-    for name, rid in SOURCES.items():
+    for name, rid in ({**SOURCES, **EXTRA} if extra else SOURCES).items():
         if name == "rl_joint":
             rid = min(RL_SEEDS, key=lambda k: rows[k]["ppl"])
         out[name] = rows[rid]
@@ -111,7 +112,7 @@ def main(argv=None, ev=None, score_fn=None) -> list[RunRecord]:
     p.add_argument("--out", type=Path, default=ROOT / "results/final_hellaswag.jsonl")
     p.add_argument("--limit", type=int, default=None, help="first N questions, same for every setup")
     p.add_argument("--batch-size", type=int, default=16)
-    p.add_argument("--only", nargs="*", choices=list(SOURCES), help="score only these setups")
+    p.add_argument("--only", nargs="*", choices=[*SOURCES, *EXTRA], help="score only these setups")
     a = p.parse_args(argv)
     if ev is None:
         from rlmpq.evaluator import get_evaluator
@@ -119,7 +120,7 @@ def main(argv=None, ev=None, score_fn=None) -> list[RunRecord]:
         ev = get_evaluator("torch")
     if score_fn is None:
         from rlmpq.eval.hellaswag import hellaswag as score_fn
-    srcs = sources(load_rows())
+    srcs = sources(load_rows(), extra=bool(a.only))
     skip = done(a.out, a.limit)
     written = []
     for name, src in srcs.items():

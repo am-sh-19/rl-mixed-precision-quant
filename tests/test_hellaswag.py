@@ -93,3 +93,9 @@ def test_committed_hellaswag_rows_score_every_setup_on_the_same_questions():
     for r in rows:
         by_limit.setdefault(r["config"]["meta"]["limit"], set()).add(r["config"]["meta"]["setup"])
     assert any(setups == set(rh.SOURCES) for setups in by_limit.values()), by_limit
+
+
+def test_rl_v2_is_scored_only_when_named(tmp_path):
+    rows = rh.load_rows()
+    assert "rl_anchored" not in rh.sources(rows)
+    assert rh.sources(rows, extra=True)["rl_anchored"]["run_id"] == "bac11966"
