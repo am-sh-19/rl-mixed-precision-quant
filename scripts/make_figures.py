@@ -43,12 +43,14 @@ ACCENT, OFF = "#E06C3B", "#F2F2EF"  # OFF: cells outside every budget
 ACCENT_LIGHT, BLUE = "#F0A57F", "#2F6DB5"  # F3: random search (light orange), fixed allocations (blue)
 SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
-    "rl_joint": "Joint RL",
+    "rl_joint": "RL v1",
     "static": "Static saliency",
-    "random": "Random valid",
+    "random": "Random v1",
+    "rl_anchored": "RL v2",  # residual: one grid step around the uniform split per block
     "rl_weight_only": "RL, weights only",
     "rl_act_only": "RL, activations only",
 }
+PRELIMINARY = {"rl_anchored"}  # shown with "preliminary" until it has 3 seeds
 RUN_METHODS = tuple(LABEL)  # search methods F3 adds, from committed results/final_<method>.jsonl
 RANDOM_CONTROL = f"{METHOD}_random_layer"  # run_joint_grid.py --controls: seeded random weight channels
 F1_ROWS = (  # (method, printed name, tick label, highlighted: activations at 4 bits), top to bottom
@@ -457,7 +459,8 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     for m, seed_rows in methods:
         if len(seed_rows) == 1:
             r = seed_rows[0]
-            tick = f"{LABEL[m]}\n(1 run)" if m == "static" else f"{LABEL[m]}\n(1 seed)"
+            seeds = "1 seed, preliminary" if m in PRELIMINARY else "1 seed"
+            tick = f"{LABEL[m]}\n(1 run)" if m == "static" else f"{LABEL[m]}\n({seeds})"
             ppl = r["ppl"]
             text = f"{ppl:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)"
             method_entries.append((tick, ppl, text, None))

@@ -28,6 +28,8 @@ RANDOM_SEEDS = ("ca17bf13", "da310c2b", "191a08f1")
 #   ppl: perplexity of one row
 #   mib: exception bytes of one row, in MiB
 #   pct: percent change in ppl from the first row to the mean of the others
+#   lower: percent by which the second row's ppl is lower than the first's
+#   n: unique configurations the row's search evaluated (n_configs_evaluated)
 #   mean / sd: mean and sample standard deviation of ppl over the rows (seeds)
 #   xppl / xmib: ratio of the second row's ppl (or exception bytes) to the first's
 #   hs / hsse: HellaSwag acc_norm (or its standard error) of one row, in percent
@@ -56,16 +58,24 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "UniJointMiB": ("mib", ("46cde15f",), 1),
     "UniActPpl": ("ppl", ("dbc7819d",), 2),
     "RlVsUniJointPct": ("pct", ("46cde15f", "372b1cc3", "fe75461d", "ef2cdf6b"), 1),
+    # RL v2 (method rl_anchored, residual: one grid step around the uniform 0.5% w + 1% a split per block,
+    # block spend capped at 2x its even share); 5% budget, full validation, Tesla T4 batch 8, 0.5% activation
+    # floor, 1 seed, 300 unique evaluations
+    "RlVtwoPpl": ("ppl", ("bac11966",), 2),
+    "RlVtwoEvals": ("n", ("bac11966",), 0),
+    "RlVtwoVsUniPct": ("lower", ("46cde15f", "bac11966"), 1),
+    "RlVtwoMiB": ("mib", ("bac11966",), 1),
     # C2 HellaSwag, zero-shot acc_norm, full validation split (10,042 questions), Tesla T4, one session
     "HsFp": ("hs", ("1766273a",), 1),
     "HsRl": ("hs", ("345110f3",), 1),
+    "HsRlVtwo": ("hs", ("078d1a9c",), 1),  # RL v2, 1 seed, preliminary
     "HsUni": ("hs", ("a30c563c",), 1),
     "HsStatic": ("hs", ("e44735a5",), 1),
     "HsWFourAFour": ("hs", ("420c4cbf",), 1),
     "HsSe": ("hsse", ("1766273a",), 1),
-    "HsRange": ("hsrange", ("345110f3", "a30c563c", "e44735a5"), 1),
-    "HsGap": ("hsgap", ("1766273a", "345110f3", "a30c563c", "e44735a5"), 1),
-    "HsGapZ": ("hsgapz", ("1766273a", "345110f3", "a30c563c", "e44735a5"), 1),
+    "HsRange": ("hsrange", ("345110f3", "a30c563c", "e44735a5", "078d1a9c"), 1),
+    "HsGap": ("hsgap", ("1766273a", "345110f3", "a30c563c", "e44735a5", "078d1a9c"), 1),
+    "HsGapZ": ("hsgapz", ("1766273a", "345110f3", "a30c563c", "e44735a5", "078d1a9c"), 1),
     # First B6 runs, no activation floor (min_act_frac=0.0), 1 seed each: kept and reported
     "RlNoFloorPpl": ("ppl", ("07f448e1",), 2),
     "RandNoFloorPpl": ("ppl", ("1a0527ef",), 2),
@@ -105,6 +115,10 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
         return r[0]["exception_bytes"] / 2**20
     if kind == "pct":  # first row vs the mean of the rest
         return 100 * (statistics.mean(x["ppl"] for x in r[1:]) / r[0]["ppl"] - 1)
+    if kind == "lower":
+        return 100 * (1 - r[1]["ppl"] / r[0]["ppl"])
+    if kind == "n":
+        return r[0]["n_configs_evaluated"]
     if kind == "hs":
         return 100 * r[0]["hellaswag_acc"]
     if kind == "hsse":

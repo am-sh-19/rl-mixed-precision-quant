@@ -743,3 +743,112 @@ def test_run_b6_colab_find_completed_filters_by_min_act_frac(tmp_path: Path):
         build_record("random", "stub", 0.05, 0, cfg_b, res_b, "val_subset").config["meta"]["min_act_frac"]
         == 0.005
     )
+
+
+def _anchored_env(**kw) -> AllocationEnv:
+    return AllocationEnv(StubEvaluator(), 0.05, mode="anchored", min_act_frac=0.005, **kw)
+
+
+def test_anchored_mode_actions_are_one_step_around_the_anchor():
+    from rlmpq.rl.env import ANCHOR
+
+    env = _anchored_env()
+    allowed = {ACTIONS[i] for i in np.flatnonzero(env._mode_mask)}
+    assert allowed == {(w, a) for w in (0.0, 0.005, 0.01) for a in (0.005, 0.01, 0.02)}
+    assert (ANCHOR.weight_frac, ANCHOR.act_frac) in allowed
+    ref = StubEvaluator().evaluate(QuantConfig.uniform(0.05, 0.005, 0.01), split="val_subset")
+    assert env.ref_ppl == ref.ppl  # reward is measured against the uniform split itself
+    with pytest.raises(ValueError, match="min_act_frac"):
+        AllocationEnv(StubEvaluator(), 0.05, mode="anchored", min_act_frac=0.0)
+
+
+def test_anchored_all_keep_reproduces_the_anchor_with_zero_reward():
+    from rlmpq.rl.env import ANCHOR
+
+    env = _anchored_env()
+    env.reset(seed=0)
+    keep = ACTIONS.index((ANCHOR.weight_frac, ANCHOR.act_frac))
+    for _ in range(TINYLLAMA.n_layers):
+        assert env.action_masks()[keep]
+        _, r, done, _, info = env.step(keep)
+    assert done and info["n_clipped"] == 0 and r == pytest.approx(0.0)
+    assert all(a == ANCHOR for a in info["cfg"].allocs)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_anchored_greedy_spending_stays_feasible_and_paced(seed):
+    # always take the costliest unmasked action: the pace cap must leave every later block at least the floor
+    env = _anchored_env()
+    env.reset(seed=seed)
+    budget = budget_bytes(TINYLLAMA, 0.05)
+    for _ in range(TINYLLAMA.n_layers):
+        mask = env.action_masks()
+        assert mask.any()
+        assert all(env.costs[i] <= env._pace_limit() + 1e-6 for i in np.flatnonzero(mask))
+        idx = max(np.flatnonzero(mask), key=lambda i: env.costs[i])
+        _, _, done, _, info = env.step(int(idx))
+    assert done and is_feasible(info["cfg"])
+    assert exception_bytes(info["cfg"]) <= budget + 1e-6
+    assert all(a.act_frac >= 0.005 for a in info["cfg"].allocs)
+
+
+def test_pace_cap_off_by_default_outside_anchored_mode():
+    env = AllocationEnv(StubEvaluator(), 0.05, min_act_frac=0.005)
+    assert env.pace_cap is None and env._pace_limit() == math.inf
+
+
+def test_train_ppo_anchored_runs_on_stub(tmp_path: Path):
+    pytest.importorskip("sb3_contrib")
+    best_cfg, best_res, trials = train(
+        StubEvaluator(), 0.05, episodes=4, seed=0, mode="anchored", min_act_frac=0.005
+    )
+    assert len(trials) >= 4 and is_feasible(best_cfg)
+    ws, acts = {0.0, 0.005, 0.01}, {0.005, 0.01, 0.02}
+    assert all(a.weight_frac in ws and a.act_frac in acts for c, _ in trials for a in c.allocs)
+
+
+def test_ppo_overrides_apply_and_reject_typos():
+    from rlmpq.rl.train_ppo import hyperparams
+
+    assert hyperparams(100, 22) == ppo_hyperparams(100)
+    hp = hyperparams(100, 22, {"learning_rate": 1e-3, "ent_coef": 0.05, "n_epochs": 4, "update_episodes": 4})
+    assert (hp["learning_rate"], hp["ent_coef"], hp["n_epochs"], hp["n_steps"]) == (1e-3, 0.05, 4, 88)
+    assert hp["n_steps"] % hp["batch_size"] == 0
+    with pytest.raises(ValueError, match="unknown PPO"):
+        hyperparams(100, 22, {"learnig_rate": 1e-3})
+
+
+def test_run_search_records_tuning_settings_in_meta(tmp_path: Path):
+    pytest.importorskip("sb3_contrib")
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_search
+
+    out = run_search.run_search(
+        StubEvaluator(),
+        "rl_anchored",
+        0.05,
+        episodes=4,
+        min_act_frac=0.005,
+        runs_path=tmp_path / "runs.jsonl",
+        ppo_overrides={"learning_rate": 1e-3, "update_episodes": 4},
+        pace_cap=3.0,
+    )
+    meta = out.final_rec.config["meta"]
+    assert meta["ppo_overrides"] == {"learning_rate": 1e-3, "update_episodes": 4} and meta["pace_cap"] == 3.0
+
+
+def test_random_anchored_matches_rl_action_space_and_is_unique():
+    from rlmpq.baselines.search import random_policy_search
+
+    seen = []
+    best_cfg, best_res, trials = random_policy_search(
+        StubEvaluator(), 0.05, 20, seed=1, on_eval=lambda c, r: seen.append(c.key())
+    )
+    assert len(trials) == 20 and len(set(seen)) == 20
+    ws, acts = {0.0, 0.005, 0.01}, {0.005, 0.01, 0.02}
+    for cfg, _ in trials:
+        assert is_feasible(cfg) and all(a.weight_frac in ws and a.act_frac in acts for a in cfg.allocs)
+    again = random_policy_search(StubEvaluator(), 0.05, 20, seed=1)[2]
+    assert [c.key() for c, _ in again] == [c.key() for c, _ in trials]  # seeded

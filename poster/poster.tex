@@ -107,7 +107,8 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 
 \begin{psec}{Next steps}
 \begin{itemize}
-\item RL ablations, 10\% budget, longer search; test-split scores; all RL seeds on HellaSwag; a SmoothQuant or QuaRot reference.
+\item RL v2: 3 seeds, then a full tuning sweep (learning rate, exploration bonus, spending cap, and how far each block may move from the uniform split).
+\item RL ablations, 10\% budget; test-split scores; all RL seeds on HellaSwag; a SmoothQuant or QuaRot reference.
 \end{itemize}
 \end{psec}
 \end{minipage}}%
@@ -123,9 +124,9 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 
 \begin{psec}{Evaluation setup}
 \begin{itemize}
-\item Same calibration (128 $\times$ 512 C4 tokens), budget and 100 evaluations per run for RL and random.
+\item Same calibration (128 $\times$ 512 C4 tokens) and budget; RL v1 and random get 100 evaluations per run; RL v2 gets \nRlVtwoEvals.
 \item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
-\item Our criterion for RL was to beat the best uniform split by $>$1\% over 3 seeds. It was not met: RL is \nRlVsUniJointPct\% worse.
+\item Criterion: beat the best uniform split by $>$1\% over 3 seeds. RL v1 missed it; RL v2 clears 1\% on 1 seed, with 3 seeds pending.
 \end{itemize}
 \end{psec}
 \end{minipage}}%
@@ -144,14 +145,15 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 % ================= Centre column: results =================
 \sbox{\herobox}{\begin{minipage}[t]{\midw}\begin{hero}
 {\color{accent}\Large\bfseries Initial Results: 5\% FP16 budget}\par\vspace{0.4em}
-{\color{ink}\fontsize{58}{68}\selectfont\bfseries RL ties random; neither finds the better uniform split.}\par\vspace{0.6em}
+{\color{ink}\fontsize{58}{68}\selectfont\bfseries RL v1 ties random; RL v2 has \nRlVtwoVsUniPct\% lower perplexity than the uniform split (1 seed, preliminary).}\par\vspace{0.6em}
 \begin{minipage}[t]{0.44\linewidth}
 \begin{itemize}
-\item \textbf{Joint RL} \nRlMean{} $\pm$ \nRlSd{} and \textbf{random} \nRandMean{} $\pm$ \nRandSd: best of 100 sampled configs, 3 seeds, all \nBudgetFiveMiB{} MiB.
+\item \textbf{RL v1} \nRlMean{} $\pm$ \nRlSd{} and \textbf{Random v1} \nRandMean{} $\pm$ \nRandSd: best of 100 sampled configs, 3 seeds, all \nBudgetFiveMiB{} MiB.
 \item Both beat \textbf{static saliency} (\nStaticPpl, 1 run) and the best \textbf{activation-only} split (\nUniActPpl, 1 run).
-\item Both trail the \textbf{uniform split}, 0.5\% weights + 1\% activations in every block (\nUniJointPpl{} at \nUniJointMiB{} MiB, 1 run): RL is \nRlVsUniJointPct\% worse with more memory.
-\item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL spends its weight budget early and leaves the later blocks with no weight protection.
-\item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both methods.
+\item Both trail the \textbf{uniform split}, 0.5\% weights + 1\% activations in every block (\nUniJointPpl{} at \nUniJointMiB{} MiB, 1 run): RL v1 is \nRlVsUniJointPct\% worse with more memory.
+\item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL v1 spends its weight budget early, leaving later blocks unprotected.
+\item \textbf{RL v2} \nRlVtwoPpl{} (residual policy learning) moves each block at most one grid step from the uniform split, using up to \nRlVtwoMiB{} MiB (\nRlVtwoEvals{} evaluations; 1 seed, preliminary).
+\item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both.
 \end{itemize}
 \vspace{0.5em}
 {\small\color{body}\raggedright All numbers are WikiText-2 validation perplexity. The budget is 5\% of the 4-bit weight memory (\nBudgetFiveMiB{} MiB); activation outliers are charged for one 512-token sequence in every linear layer. RL and random are required to keep at least 0.5\% activations in every block; static's allocation does so without the requirement. The uniform cells were chosen on the search subset and are also best on full validation.\par}
@@ -166,15 +168,15 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \begin{minipage}[t][\rowh][t]{\halfw}\vspace{0pt}
 \begin{psec}[height=\rowh, after skip=0pt]{Weight protection and memory accounting}
 \headline{When activation memory is charged per linear layer, the gain from weights fades as context grows; when shared inputs are stored once, the gain remains.}
-{\centering\includegraphics[width=0.95\linewidth]{figures/f4_accounting.pdf}\par}
+{\centering\includegraphics[width=0.85\linewidth]{figures/f4_accounting.pdf}\par}
 \end{psec}
 \end{minipage}%
 \hspace{\gap}%
 \begin{minipage}[t][\rowh][t]{\halfw}\vspace{0pt}
 \begin{psec}[height=\rowh, after skip=0pt]{HellaSwag: real-task check}
-\headline{All three 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
+\headline{All four 5\% methods keep most of FP16's HellaSwag accuracy; plain W4A4 falls to chance.}
 \fig{figures/hellaswag.pdf}
-{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, one T4 session; error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL, the uniform split, and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference. RL uses the best of 3 seeds by validation perplexity.}
+{\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, Tesla T4 (RL v2 in a later session); error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL v1, RL v2, the uniform split and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference.}
 \end{psec}
 \end{minipage}
 \end{minipage}%
@@ -186,8 +188,8 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \begin{itemize}
 \item Quantization is simulated on a Tesla T4, so the poster reports accuracy and memory, not inference speed.
 \item The budget counts memory only, not the extra compute of choosing outliers for every token.
-\item One calibration draw; the uniform reference was scored in an earlier session than RL. Changing the batch size shifts protected results by about \nBatchShiftActPct\%, well under the \nRlVsUniJointPct\% gap.
-\item HellaSwag reports only the best RL seed.
+\item One calibration draw; the uniform reference was scored in an earlier session than RL. Changing the batch size shifts protected results by about \nBatchShiftActPct\%, well under the \nRlVsUniJointPct\% and \nRlVtwoVsUniPct\% gaps.
+\item HellaSwag covers one seed each of RL v1 (best of 3) and RL v2.
 \end{itemize}
 \end{psec}
 

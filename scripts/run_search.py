@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from rlmpq.baselines.search import random_search, static_saliency
+from rlmpq.baselines.search import random_policy_search, random_search, static_saliency
 from rlmpq.config import QuantConfig
 from rlmpq.eval.provenance import fp16_reference, out_path
 from rlmpq.evaluator import Evaluator, get_evaluator
@@ -20,8 +20,8 @@ from rlmpq.results import RunRecord
 from rlmpq.rl import train_ppo
 from rlmpq.rl.controller import SearchController
 
-METHODS = ("uniform_w4a4", "static", "random", "rl_joint", "rl_weight_only", "rl_act_only")
-SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only")
+SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored", "random_anchored")
+METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
 
 
 @dataclass
@@ -70,6 +70,8 @@ def run_search(
     checkpoint_dir: str | Path | None = None,
     force_test: bool = False,
     notes: str = "",
+    ppo_overrides: dict | None = None,
+    pace_cap: float | None = None,
 ) -> SearchOutcome:
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
@@ -102,6 +104,16 @@ def run_search(
             on_eval=controller.record_trial,
             min_act_frac=min_act_frac,
         )
+    elif method == "random_anchored":
+        cfg, _, trials = random_policy_search(
+            controller.ev,
+            budget,
+            n,
+            seed,
+            min_act_frac=min_act_frac,
+            pace_cap=pace_cap,
+            on_eval=controller.record_trial,
+        )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
             controller.ev,
@@ -113,6 +125,8 @@ def run_search(
             on_eval=controller.record_trial,
             max_unique_evals=max_unique_evals,
             min_act_frac=min_act_frac,
+            ppo_overrides=ppo_overrides,
+            pace_cap=pace_cap,
         )
         # Resumed PPO checkpoints load prior trials without calling on_eval; sync unique keys here.
         controller.unique_keys.update(c.key() for c, _ in trials)
@@ -130,6 +144,10 @@ def run_search(
         meta = {**selected_cfg.meta, "min_act_frac": float(min_act_frac)}
         if is_rl:
             meta["n_episodes"] = len(trials)
+            if ppo_overrides:
+                meta["ppo_overrides"] = dict(ppo_overrides)
+            if pace_cap is not None:
+                meta["pace_cap"] = float(pace_cap)
         selected_cfg = replace(selected_cfg, meta=meta)
     else:
         selected_cfg = cfg
@@ -204,6 +222,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="write final row to results/final_<method>.jsonl (refused for stub)",
     )
     p.add_argument("--checkpoint-dir", default=None, help="PPO checkpoint directory (rl_*)")
+    p.add_argument("--lr", type=float, default=None, help="PPO learning rate (rl_*; default 5e-4)")
+    p.add_argument("--ent-coef", type=float, default=None, help="PPO entropy bonus (rl_*; default 0.01)")
+    p.add_argument("--n-epochs", type=int, default=None, help="PPO epochs per update (rl_*; default 6)")
+    p.add_argument("--update-episodes", type=int, default=None, help="episodes per PPO update (default 2)")
+    p.add_argument("--pace-cap", type=float, default=None, help="block spend cap, x even share (anchored: 2)")
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
@@ -248,6 +271,18 @@ def main(argv: list[str] | None = None) -> None:
         checkpoint_dir=a.checkpoint_dir,
         force_test=a.force_test,
         notes=a.notes,
+        ppo_overrides={
+            k: v
+            for k, v in {
+                "learning_rate": a.lr,
+                "ent_coef": a.ent_coef,
+                "n_epochs": a.n_epochs,
+                "update_episodes": a.update_episodes,
+            }.items()
+            if v is not None
+        }
+        or None,
+        pace_cap=a.pace_cap,
     )
     rec = outcome.final_rec
     print(
