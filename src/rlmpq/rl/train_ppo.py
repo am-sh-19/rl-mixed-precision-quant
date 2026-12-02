@@ -12,10 +12,11 @@ from ..evaluator import EvalResult, Evaluator
 from .env import AllocationEnv
 
 
-def ppo_hyperparams(episodes: int, n_layers: int = 22) -> dict:
-    """Return MaskablePPO hyperparameters sized for `episodes` x `n_layers`-step episodes."""
+def ppo_hyperparams(episodes: int, n_layers: int = 22, update_episodes: int = 2) -> dict:
+    """Return MaskablePPO hyperparameters sized for `episodes` x `n_layers`-step episodes,
+    with one policy update every `update_episodes` episodes."""
     batch_size = n_layers
-    n_steps = n_layers * (2 if episodes >= 2 else 1)
+    n_steps = n_layers * (update_episodes if episodes >= update_episodes else 1)
     return {
         "n_steps": n_steps,
         "batch_size": batch_size,
@@ -26,6 +27,16 @@ def ppo_hyperparams(episodes: int, n_layers: int = 22) -> dict:
         "learning_rate": 5e-4,
         "verbose": 0,
     }
+
+
+def hyperparams(episodes: int, n_layers: int, overrides: dict | None = None) -> dict:
+    """`ppo_hyperparams` with `overrides` applied (unknown keys raise, so a typo cannot pass silently)."""
+    over = dict(overrides or {})
+    hp = ppo_hyperparams(episodes, n_layers, int(over.pop("update_episodes", 2)))
+    unknown = set(over) - set(hp)
+    if unknown:
+        raise ValueError(f"unknown PPO hyperparameters: {sorted(unknown)}")
+    return hp | over
 
 
 def _checkpoint_paths(
@@ -146,10 +157,15 @@ def train(
     max_unique_evals: int | None = None,
     min_act_frac: float = 0.0,
     reward_scale: float | None = None,
+    ppo_overrides: dict | None = None,
+    pace_cap: float | None = None,
     ppo_cls=None,
     masker_cls=None,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
-    """Train MaskablePPO over `AllocationEnv` and return `(best_cfg, best_res, trials)`."""
+    """Train MaskablePPO over `AllocationEnv` and return `(best_cfg, best_res, trials)`.
+
+    `ppo_overrides` replaces entries of `ppo_hyperparams` (e.g. learning_rate, ent_coef, n_epochs);
+    its `update_episodes` key sets how many episodes go into each policy update."""
     if episodes < 1:
         raise ValueError(f"episodes must be >= 1, got {episodes}")
     effective_reward_scale = (10.0 if min_act_frac > 0.0 else 1.0) if reward_scale is None else reward_scale
@@ -215,6 +231,7 @@ def train(
         on_eval=_on_episode_eval,
         min_act_frac=min_act_frac,
         reward_scale=effective_reward_scale,
+        pace_cap=pace_cap,
     )
     masked_env = masker_cls(env, lambda e: e.action_masks())
     remaining_episodes = max(1, episodes - episodes_done)
@@ -228,7 +245,7 @@ def train(
             "MlpPolicy",
             masked_env,
             seed=seed,
-            **ppo_hyperparams(remaining_episodes, n_layers),
+            **hyperparams(remaining_episodes, n_layers, ppo_overrides),
         )
         resumed = False
     model_ref.append(model)

@@ -805,3 +805,35 @@ def test_train_ppo_anchored_runs_on_stub(tmp_path: Path):
     assert len(trials) >= 4 and is_feasible(best_cfg)
     ws, acts = {0.0, 0.005, 0.01}, {0.005, 0.01, 0.02}
     assert all(a.weight_frac in ws and a.act_frac in acts for c, _ in trials for a in c.allocs)
+
+
+def test_ppo_overrides_apply_and_reject_typos():
+    from rlmpq.rl.train_ppo import hyperparams
+
+    assert hyperparams(100, 22) == ppo_hyperparams(100)
+    hp = hyperparams(100, 22, {"learning_rate": 1e-3, "ent_coef": 0.05, "n_epochs": 4, "update_episodes": 4})
+    assert (hp["learning_rate"], hp["ent_coef"], hp["n_epochs"], hp["n_steps"]) == (1e-3, 0.05, 4, 88)
+    assert hp["n_steps"] % hp["batch_size"] == 0
+    with pytest.raises(ValueError, match="unknown PPO"):
+        hyperparams(100, 22, {"learnig_rate": 1e-3})
+
+
+def test_run_search_records_tuning_settings_in_meta(tmp_path: Path):
+    pytest.importorskip("sb3_contrib")
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_search
+
+    out = run_search.run_search(
+        StubEvaluator(),
+        "rl_anchored",
+        0.05,
+        episodes=4,
+        min_act_frac=0.005,
+        runs_path=tmp_path / "runs.jsonl",
+        ppo_overrides={"learning_rate": 1e-3, "update_episodes": 4},
+        pace_cap=3.0,
+    )
+    meta = out.final_rec.config["meta"]
+    assert meta["ppo_overrides"] == {"learning_rate": 1e-3, "update_episodes": 4} and meta["pace_cap"] == 3.0
