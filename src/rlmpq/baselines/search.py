@@ -10,7 +10,7 @@ import numpy as np
 from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from ..evaluator import EvalResult, Evaluator, SalienceStats
 from ..memory import budget_bytes, layer_exception_bytes
-from ..rl.env import ACTIONS
+from ..rl.env import ACTIONS, AllocationEnv
 
 
 def _cost(cfg_model, w: float, a: float) -> float:
@@ -110,6 +110,39 @@ def random_search(
             if k in seen:
                 continue
             seen.add(k)
+        res = ev.evaluate(cfg, split="val_subset")
+        trials.append((cfg, res))
+        if on_eval is not None:
+            on_eval(cfg, res)
+    best = min(trials, key=lambda t: t[1].ppl)
+    return best[0], best[1], trials
+
+
+def random_policy_search(
+    ev: Evaluator,
+    budget_frac: float,
+    n: int,
+    seed: int = 0,
+    mode: str = "anchored",
+    min_act_frac: float = 0.005,
+    pace_cap: float | None = None,
+    on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
+    """n unique configs from uniformly random rollouts of `AllocationEnv(mode)`: the same action space,
+    masks and pace cap as the RL method, with no learning. Returns (best_cfg, best_result, all)."""
+    if n < 1:
+        raise ValueError(f"n must be >= 1, got {n}")
+    env = AllocationEnv(ev, budget_frac, mode=mode, ref_ppl=1.0, min_act_frac=min_act_frac, pace_cap=pace_cap)
+    rng = np.random.default_rng(seed)
+    trials: list[tuple[QuantConfig, EvalResult]] = []
+    seen: set[str] = set()
+    for _ in range(max(n * 20, 1000)):
+        if len(trials) >= n:
+            break
+        cfg = env.random_rollout(rng)
+        if cfg.key() in seen:
+            continue
+        seen.add(cfg.key())
         res = ev.evaluate(cfg, split="val_subset")
         trials.append((cfg, res))
         if on_eval is not None:

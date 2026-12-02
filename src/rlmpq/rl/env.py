@@ -182,6 +182,17 @@ class AllocationEnv(gym.Env):
         self.layer, self.allocs, self.remaining, self.n_clipped = 0, [], self.budget, 0
         return self._obs(), {}
 
+    def random_rollout(self, rng: np.random.Generator) -> QuantConfig:
+        """One episode with uniformly random allowed actions and no evaluation: the untrained-policy control
+        for RL in the same action space, masks and pace cap."""
+        self.reset()
+        while self.layer < self.spec.n_layers:
+            idx = int(rng.choice(np.flatnonzero(self.action_masks())))
+            self.allocs.append(LayerAlloc(*ACTIONS[idx]))
+            self.remaining -= self.costs[idx]
+            self.layer += 1
+        return QuantConfig(self.budget_frac, list(self.allocs))
+
     def step(self, action: int):
         idx = self._clip(int(action))
         self.n_clipped += int(idx != int(action))

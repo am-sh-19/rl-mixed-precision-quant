@@ -837,3 +837,18 @@ def test_run_search_records_tuning_settings_in_meta(tmp_path: Path):
     )
     meta = out.final_rec.config["meta"]
     assert meta["ppo_overrides"] == {"learning_rate": 1e-3, "update_episodes": 4} and meta["pace_cap"] == 3.0
+
+
+def test_random_anchored_matches_rl_action_space_and_is_unique():
+    from rlmpq.baselines.search import random_policy_search
+
+    seen = []
+    best_cfg, best_res, trials = random_policy_search(
+        StubEvaluator(), 0.05, 20, seed=1, on_eval=lambda c, r: seen.append(c.key())
+    )
+    assert len(trials) == 20 and len(set(seen)) == 20
+    ws, acts = {0.0, 0.005, 0.01}, {0.005, 0.01, 0.02}
+    for cfg, _ in trials:
+        assert is_feasible(cfg) and all(a.weight_frac in ws and a.act_frac in acts for a in cfg.allocs)
+    again = random_policy_search(StubEvaluator(), 0.05, 20, seed=1)[2]
+    assert [c.key() for c, _ in again] == [c.key() for c, _ in trials]  # seeded
