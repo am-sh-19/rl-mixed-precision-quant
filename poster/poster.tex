@@ -124,7 +124,7 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 
 \begin{psec}{Evaluation setup}
 \begin{itemize}
-\item Same calibration (128 $\times$ 512 C4 tokens) and budget; RL and random get equal evaluations (100 per run in v1, \nRlVtwoEvals{} in v2).
+\item Same calibration (128 $\times$ 512 C4 tokens) and budget; RL v1 and random get 100 evaluations per run; RL v2 gets \nRlVtwoEvals.
 \item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
 \item Criterion: beat the best uniform split by $>$1\% over 3 seeds. RL v1 missed it; RL v2 clears 1\% on 1 seed, with 3 seeds pending.
 \end{itemize}
@@ -152,7 +152,7 @@ Orange = paid from the FP16 budget. Weight channels are chosen once from calibra
 \item Both beat \textbf{static saliency} (\nStaticPpl, 1 run) and the best \textbf{activation-only} split (\nUniActPpl, 1 run).
 \item Both trail the \textbf{uniform split}, 0.5\% weights + 1\% activations in every block (\nUniJointPpl{} at \nUniJointMiB{} MiB, 1 run): RL v1 is \nRlVsUniJointPct\% worse with more memory.
 \item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL v1 spends its weight budget early, leaving later blocks unprotected.
-\item \textbf{RL v2} \nRlVtwoPpl{} (residual policy learning) and \textbf{Random v2} \nRandVtwoPpl{} move each block at most one grid step from the uniform split, using up to \nRlVtwoMiB{} MiB (\nRlVtwoEvals{} evaluations each, 1 seed). RL v2's perplexity is \nRlVtwoVsRandPct\% lower than Random v2's.
+\item \textbf{RL v2} \nRlVtwoPpl{} (residual policy learning) moves each block at most one grid step from the uniform split, using up to \nRlVtwoMiB{} MiB (\nRlVtwoEvals{} evaluations; 1 seed, preliminary).
 \item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both.
 \end{itemize}
 \vspace{0.5em}

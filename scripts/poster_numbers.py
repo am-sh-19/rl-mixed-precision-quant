@@ -59,13 +59,11 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "UniActPpl": ("ppl", ("dbc7819d",), 2),
     "RlVsUniJointPct": ("pct", ("46cde15f", "372b1cc3", "fe75461d", "ef2cdf6b"), 1),
     # RL v2 (method rl_anchored, residual: one grid step around the uniform 0.5% w + 1% a split per block,
-    # block spend capped at 2x its even share) and Random v2 (random_anchored, random choices from the same
-    # options); 5% budget, full validation, Tesla T4 batch 8, 0.5% activation floor, 1 seed, 300 unique each
+    # block spend capped at 2x its even share); 5% budget, full validation, Tesla T4 batch 8, 0.5% activation
+    # floor, 1 seed, 300 unique evaluations
     "RlVtwoPpl": ("ppl", ("bac11966",), 2),
-    "RandVtwoPpl": ("ppl", ("18926d15",), 2),
     "RlVtwoEvals": ("n", ("bac11966",), 0),
     "RlVtwoVsUniPct": ("lower", ("46cde15f", "bac11966"), 1),
-    "RlVtwoVsRandPct": ("lower", ("18926d15", "bac11966"), 1),
     "RlVtwoMiB": ("mib", ("bac11966",), 1),
     # C2 HellaSwag, zero-shot acc_norm, full validation split (10,042 questions), Tesla T4, one session
     "HsFp": ("hs", ("1766273a",), 1),

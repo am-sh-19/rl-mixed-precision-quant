@@ -47,10 +47,10 @@ LABEL = {
     "static": "Static saliency",
     "random": "Random v1",
     "rl_anchored": "RL v2",  # residual: one grid step around the uniform split per block
-    "random_anchored": "Random v2",  # random choices from the same options as RL v2
     "rl_weight_only": "RL, weights only",
     "rl_act_only": "RL, activations only",
 }
+PRELIMINARY = {"rl_anchored"}  # shown with "preliminary" until it has 3 seeds
 RUN_METHODS = tuple(LABEL)  # search methods F3 adds, from committed results/final_<method>.jsonl
 RANDOM_CONTROL = f"{METHOD}_random_layer"  # run_joint_grid.py --controls: seeded random weight channels
 F1_ROWS = (  # (method, printed name, tick label, highlighted: activations at 4 bits), top to bottom
@@ -459,7 +459,8 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     for m, seed_rows in methods:
         if len(seed_rows) == 1:
             r = seed_rows[0]
-            tick = f"{LABEL[m]}\n(1 run)" if m == "static" else f"{LABEL[m]}\n(1 seed)"
+            seeds = "1 seed, preliminary" if m in PRELIMINARY else "1 seed"
+            tick = f"{LABEL[m]}\n(1 run)" if m == "static" else f"{LABEL[m]}\n({seeds})"
             ppl = r["ppl"]
             text = f"{ppl:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)"
             method_entries.append((tick, ppl, text, None))
@@ -511,8 +512,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         )
     for tick, ppl, text, seed_ppls in method_entries:
         name = tick.split("\n")[0]  # search methods orange (random lighter), static blue
-        light = (LABEL["random"], LABEL["random_anchored"])
-        colour = ACCENT_LIGHT if name in light else BLUE if name == LABEL["static"] else ACCENT
+        colour = {LABEL["random"]: ACCENT_LIGHT, LABEL["static"]: BLUE}.get(name, ACCENT)
         if seed_ppls is not None:
             seed_dots.append((len(items), seed_ppls, colour))
         items.append((tick, ppl, text, colour))
