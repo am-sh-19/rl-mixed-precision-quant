@@ -122,6 +122,7 @@ Decisions A must make and write into the code: **A-1** checkpoint (base 3T vs ch
 | B5 | Controller: config cache by `cfg.key()`, checkpoint/resume, retry, promote top-k to full val | Amar | A Colab disconnect does not lose a run | Sun 11/29 |
 | B6 | Swap in `TorchEvaluator`; run random and static at 5%, short RL run | Amar | Real rows in `runs.jsonl` | Mon 11/30 |
 | B7 | Ablations: RL weights-only, RL activations-only | Amar | After poster | Dec 4-10 |
+| B8 | Tune how far RL v2 (residual policy learning: the policy corrects the even split) can move each block: 1 vs 2 notches around the even split, crossed with the spending cap (2x, 3x, none), lr 1e-3, seed 0, chosen on `val_subset`; add a random run in the 2-notch space; needs a `--notches` option (default 1). Why: with 1 notch the costliest option is about 2x the even split, so the 2x cap almost never binds (cap 3 matched cap 2 on 1 seed) | Steph (with Amar) | Grid filled; winner rerun on seeds 1-2 with matched random runs; rows committed by `run_id`; team agrees before any row replaces RL v1 | Dec 4-10 |
 
 **Block B status (B1-B6 complete; 3-seed 5% T4 runs committed and plotted on F3; B7 post-poster Dec 4-10):**
 

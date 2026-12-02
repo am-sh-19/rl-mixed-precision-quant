@@ -174,7 +174,7 @@ def test_search_rows_come_from_committed_final_files(results, no_render):
     _write(results / "final_random.jsonl", [_row("random", "val_subset", 12.0, "trial", 1.0, budget=0.05)])
     _write(results / "runs.jsonl", [_row("static", "val", 11.0, "uncommitted", 1.0, budget=0.05, final=True)])
     log = _main(_script(), results)
-    assert [rid for fig, what, *_, rid in log if fig == "F3" and what == "Joint RL"] == ["rl5"]
+    assert [rid for fig, what, *_, rid in log if fig == "F3" and what == "RL v1"] == ["rl5"]
     assert not any(rid in ("rl10", "trial", "uncommitted") for *_, rid in log)
 
 
@@ -261,15 +261,15 @@ def test_multi_seed_search_aggregates_mean_sd_and_checks_env(results, no_render,
     log = _main(mod, results)
 
     f3 = [(what, split, ppl, rid) for fig, what, split, ppl, rid in log if fig == "F3"]
-    assert [rid for what, _, _, rid in f3 if what.startswith("Joint RL, seed")] == [
+    assert [rid for what, _, _, rid in f3 if what.startswith("RL v1, seed")] == [
         "rl_s0",
         "rl_s1",
         "rl_s2",
     ]
-    summary = next(item for item in f3 if item[0] == "Joint RL: mean of 3 seeds (sd 1.000)")
+    summary = next(item for item in f3 if item[0] == "RL v1: mean of 3 seeds (sd 1.000)")
     assert summary[2] == pytest.approx(12.0)
     assert summary[3] == "-"
-    rl_item = next(item for item in captured if item[0] == "Joint RL\n(3 seeds)")
+    rl_item = next(item for item in captured if item[0] == "RL v1\n(3 seeds)")
     assert rl_item[1] == pytest.approx(12.0)
     assert rl_item[2] == "12.00 ± 1.00 (0.0 MiB)"
     assert rl_item[3] == mod.ACCENT  # search methods are orange

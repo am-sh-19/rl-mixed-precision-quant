@@ -43,9 +43,11 @@ ACCENT, OFF = "#E06C3B", "#F2F2EF"  # OFF: cells outside every budget
 ACCENT_LIGHT, BLUE = "#F0A57F", "#2F6DB5"  # F3: random search (light orange), fixed allocations (blue)
 SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
-    "rl_joint": "Joint RL",
+    "rl_joint": "RL v1",
     "static": "Static saliency",
-    "random": "Random valid",
+    "random": "Random v1",
+    "rl_anchored": "RL v2",  # residual: one grid step around the uniform split per block
+    "random_anchored": "Random v2",  # random choices from the same options as RL v2
     "rl_weight_only": "RL, weights only",
     "rl_act_only": "RL, activations only",
 }
@@ -509,7 +511,8 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         )
     for tick, ppl, text, seed_ppls in method_entries:
         name = tick.split("\n")[0]  # search methods orange (random lighter), static blue
-        colour = {LABEL["random"]: ACCENT_LIGHT, LABEL["static"]: BLUE}.get(name, ACCENT)
+        light = (LABEL["random"], LABEL["random_anchored"])
+        colour = ACCENT_LIGHT if name in light else BLUE if name == LABEL["static"] else ACCENT
         if seed_ppls is not None:
             seed_dots.append((len(items), seed_ppls, colour))
         items.append((tick, ppl, text, colour))
