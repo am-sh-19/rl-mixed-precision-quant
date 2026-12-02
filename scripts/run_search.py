@@ -20,8 +20,8 @@ from rlmpq.results import RunRecord
 from rlmpq.rl import train_ppo
 from rlmpq.rl.controller import SearchController
 
-METHODS = ("uniform_w4a4", "static", "random", "rl_joint", "rl_weight_only", "rl_act_only")
-SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only")
+METHODS = ("uniform_w4a4", "static", "random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored")
+SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored")
 
 
 @dataclass

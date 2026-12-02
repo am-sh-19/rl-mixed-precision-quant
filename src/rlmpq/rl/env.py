@@ -8,6 +8,12 @@ Infeasible actions (and out-of-mode actions when mode != "joint") are clipped to
 costliest feasible in-mode action that does not exceed the chosen fractions
 (AMC-style), and `action_masks()` is exposed for MaskablePPO. Reward arrives only
 at the last block.
+
+mode="anchored": each block may only move one grid step down, stay, or move one step up from ANCHOR
+(the best uniform split, 0.5% weights + 1% activations) on each axis, 9 actions; the reward is
+measured against ANCHOR itself, so a positive reward means beating the uniform split. A pace cap
+(default 2x) masks actions costing more than `pace_cap` times this block's even share of the budget
+still left, so early blocks cannot spend what later blocks need.
 """
 
 from __future__ import annotations
@@ -23,7 +29,13 @@ from ..evaluator import EvalResult, Evaluator
 from ..memory import budget_bytes, layer_exception_bytes
 
 ACTIONS: list[tuple[float, float]] = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
-_VALID_MODES = ("joint", "weight_only", "act_only")
+_VALID_MODES = ("joint", "weight_only", "act_only", "anchored")
+ANCHOR = LayerAlloc(0.005, 0.01)  # best uniform split on val (run_id 46cde15f)
+
+
+def _neighbours(grid: tuple[float, ...], value: float) -> set[float]:
+    i = grid.index(value)
+    return set(grid[max(i - 1, 0) : i + 2])
 
 
 def reward_fn(
@@ -52,6 +64,7 @@ class AllocationEnv(gym.Env):
         on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
         min_act_frac: float = 0.0,
         reward_scale: float = 1.0,
+        pace_cap: float | None = None,
     ):
         super().__init__()
         if mode not in _VALID_MODES:
@@ -60,6 +73,9 @@ class AllocationEnv(gym.Env):
             raise ValueError(f"min_act_frac must be in {ACT_FRAC_GRID}, got {min_act_frac!r}")
         if mode == "weight_only" and min_act_frac > 0.0:
             raise ValueError("weight_only mode requires min_act_frac=0.0")
+        if mode == "anchored" and min_act_frac != min(_neighbours(ACT_FRAC_GRID, ANCHOR.act_frac)):
+            raise ValueError("anchored mode reserves its cheapest action: min_act_frac must be 0.005")
+        self.pace_cap = 2.0 if pace_cap is None and mode == "anchored" else pace_cap
         self.ev = evaluator
         self.budget_frac = budget_frac
         self.latency_weight = latency_weight
@@ -83,16 +99,23 @@ class AllocationEnv(gym.Env):
             self._mode_mask = np.ones(len(ACTIONS), dtype=bool)
         elif mode == "weight_only":
             self._mode_mask = np.array([a == 0.0 for _, a in ACTIONS], dtype=bool)
-        else:
+        elif mode == "act_only":
             self._mode_mask = np.array([w == 0.0 for w, _ in ACTIONS], dtype=bool)
+        else:
+            ws = _neighbours(WEIGHT_FRAC_GRID, ANCHOR.weight_frac)
+            acts = _neighbours(ACT_FRAC_GRID, ANCHOR.act_frac)
+            self._mode_mask = np.array([w in ws and a in acts for w, a in ACTIONS], dtype=bool)
         if self.min_act_frac > 0.0:
             self._mode_mask &= np.array([a >= self.min_act_frac for _, a in ACTIONS], dtype=bool)
         if ref_ppl is not None:
             self.ref_ppl, self.ref_latency = float(ref_ppl), None
         else:
-            ref = evaluator.evaluate(
-                QuantConfig.uniform(budget_frac, act_frac=self.min_act_frac), split="val_subset"
+            ref_cfg = (
+                QuantConfig.uniform(budget_frac, ANCHOR.weight_frac, ANCHOR.act_frac)
+                if mode == "anchored"
+                else QuantConfig.uniform(budget_frac, act_frac=self.min_act_frac)
             )
+            ref = evaluator.evaluate(ref_cfg, split="val_subset")
             self.ref_ppl, self.ref_latency = ref.ppl, ref.latency_ms
         self.action_space = gym.spaces.Discrete(len(ACTIONS))
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(7,), dtype=np.float32)
@@ -127,11 +150,20 @@ class AllocationEnv(gym.Env):
     def _available_budget(self) -> float:
         return self.remaining - max(self.spec.n_layers - 1 - self.layer, 0) * self._reserve_unit
 
+    def _pace_limit(self) -> float:
+        """`pace_cap` x this block's share if what is left were split evenly over the remaining blocks."""
+        if self.pace_cap is None:
+            return math.inf
+        rem_layers = max(self.spec.n_layers - self.layer, 1)
+        share = self._reserve_unit + max(self.remaining - rem_layers * self._reserve_unit, 0.0) / rem_layers
+        return self.pace_cap * share
+
     def action_masks(self) -> np.ndarray:
-        return self._mode_mask & (self.costs <= self._available_budget() + 1e-6)
+        limit = min(self._available_budget(), self._pace_limit())
+        return self._mode_mask & (self.costs <= limit + 1e-6)
 
     def _clip(self, idx: int) -> int:
-        avail = self._available_budget()
+        avail = min(self._available_budget(), self._pace_limit())
         if self._mode_mask[idx] and self.costs[idx] <= avail + 1e-6:
             return idx
         w0, a0 = ACTIONS[idx]
