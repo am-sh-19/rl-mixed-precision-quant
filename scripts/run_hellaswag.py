@@ -5,8 +5,9 @@
     python scripts/run_hellaswag.py --only fp16           # one setup (e.g. to time it first)
 
 Setups: FP16; uniform W4A4; static; the best RL seed (lowest val perplexity among the committed
-Option B seeds, chosen on val); the best uniform split at 5% (0.5% w + 1% a). Each quantized model is
-built by TorchEvaluator.build from the source row's config, so it is the model that row scored.
+Option B seeds, chosen on val); the best uniform split at 5% (0.5% w + 1% a); RL v2 (1 seed).
+Each quantized model is built by TorchEvaluator.build from the source row's config, so it is the
+model that row scored.
 Rows go to results/final_hellaswag.jsonl (append-only) with the source run_id, GPU and timing.
 Resumable: a setup already scored with the same --limit in --out is skipped.
 """
@@ -32,6 +33,7 @@ SOURCES = {
     "static": "6f3d7cf5",
     "rl_joint": None,  # filled with the best of RL_SEEDS
     "uniform_joint": "46cde15f",
+    "rl_anchored": "bac11966",  # RL v2, 1 seed (preliminary)
 }
 
 
@@ -99,6 +101,7 @@ def score_setup(name: str, src: dict, ev, limit, batch_size, score_fn) -> RunRec
         notes=(
             f"HellaSwag zero-shot acc_norm, {s['n_questions']} questions; ppl copied from {src['run_id']}"
             + ("; 1 seed, best of 3 RL seeds by val ppl" if name == "rl_joint" else "")
+            + ("; RL v2, 1 seed, preliminary" if name == "rl_anchored" else "")
         ),
     )
 
