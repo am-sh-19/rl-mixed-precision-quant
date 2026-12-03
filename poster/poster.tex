@@ -174,14 +174,14 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \item Both trail the \textbf{uniform split}, 0.5\% weights + 1\% activations in every block (\nUniJointPpl{} at \nUniJointMiB{} MiB, 1 run): RL v1 is \nRlVsUniJointPct\% worse with more memory.
 \item That uniform split lies within both search spaces, yet 100 evaluations did not find it. In every seed, RL v1 spends its weight budget early, leaving later blocks unprotected.
 \item \textbf{RL v2} \nRlVtwoPpl{} (residual policy learning) moves each block at most one grid step from the uniform split, using up to \nRlVtwoMiB{} MiB (\nRlVtwoEvals{} evaluations; 1 seed, preliminary).
-\item In the first runs without the floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) left some blocks without activation protection and lost to static. We therefore reserved 0.5\% activations per block for both.
+\item Without the 0.5\% activation floor (1 seed each), RL (\nRlNoFloorPpl) and random (\nRandNoFloorPpl) lost to static, so both keep it.
 \end{itemize}
 \vspace{0.5em}
 {\color{ink}\bfseries Evaluation setup}\par
 \begin{itemize}
 \item Same calibration (128 $\times$ 512 C4 tokens) and budget; RL v1 and random get 100 evaluations per run; RL v2 gets \nRlVtwoEvals.
 \item We search on a validation subset and report full validation; \textbf{test held out} for final configs. HellaSwag was scored once per setup and never used for selection.
-\item Criterion: beat the best uniform split by $>$1\% over 3 seeds. RL v1 missed it; RL v2 clears 1\% on 1 seed, with 3 seeds pending.
+\item Criterion: beat the best uniform split by $>$1\% over 3 seeds.
 \end{itemize}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.53\linewidth}
@@ -194,13 +194,14 @@ QUIK [10] & FP16 outlier features in weights and activations; fixed count per la
 \begin{psec}[after skip=0pt]{Method: RL allocation}
 \begin{minipage}[c]{\dimexpr\rcolw-2\pad-4pt\relax}\includegraphics[width=\linewidth]{figures/fig_rl_loop.pdf}\end{minipage}\hfill
 \begin{minipage}[c]{\dimexpr\linewidth-\rcolw+2\pad+4pt-\pad\relax}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\linewidth}>{\raggedright\arraybackslash}p{0.32\linewidth}>{\raggedright\arraybackslash}p{0.32\linewidth}@{}}
+\begin{tabular}{@{}l l l@{}}
 \toprule
 & {\color{lgoorange}\textbf{RL v1}} & {\color{vtwo}\textbf{RL v2}} \\
 \midrule
-Actions per block & 25 pairs (full grid) & 9 pairs (green box) \\[0.3em]
-Spending limit & budget left; $a \ge 0.5\%$ & also $\le 2\times$ even share of budget left \\[0.3em]
-Reference split & $a$ 0.5\% & $w$ 0.5\%, $a$ 1\% \\
+Actions & 25 (full grid) & 9 (green box) \\[0.3em]
+Floor & $a \ge 0.5\%$ & $a \ge 0.5\%$ \\[0.3em]
+Cap & budget left & $2\times$ even share \\[0.3em]
+Reference & $a$ 0.5\% & $w$ 0.5\%, $a$ 1\% \\
 \bottomrule
 \end{tabular}
 \end{minipage}
@@ -223,7 +224,7 @@ Reference split & $a$ 0.5\% & $w$ 0.5\%, $a$ 1\% \\
 \medskip
 {\color{ink}\bfseries Accuracy on a real task: HellaSwag}\par
 \begin{minipage}[c]{0.56\linewidth}\includegraphics[width=\linewidth,height=\charth,keepaspectratio]{figures/hellaswag.pdf}\end{minipage}\hfill
-\begin{minipage}[c]{0.41\linewidth}\raggedright\small Zero-shot HellaSwag, full validation set (10,042 questions), lm-eval 0.4.13, Tesla T4 (RL v2 in a later session); error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL v1, RL v2, the uniform split and static are within \nHsRange{} points of one another, so this test does not separate them; even the best of them is \nHsGap{} points below FP16, about \nHsGapZ{} standard errors of the difference.\end{minipage}
+\begin{minipage}[c]{0.41\linewidth}\raggedright\small Zero-shot, full validation set (10,042 questions; RL v2 scored in a later session); error bars $\pm$1 standard error ($\approx$\nHsSe{} points). RL v1, RL v2, the uniform split and static are within \nHsRange{} points, so this test does not separate them.\end{minipage}
 \end{psec}
 
 \end{minipage}

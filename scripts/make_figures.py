@@ -109,8 +109,12 @@ def wrap(text, size, width=FIG_W):
 def finish(fig, headline, footnote, out_dir, name, rows):
     """Headline, footnote, STUB watermark if any plotted row is a stub row; writes PDF and 200 dpi PNG."""
     w = 0.9 * fig.get_figwidth()  # margin for the wrap estimate
-    fig.suptitle(wrap(headline, TITLE, w), x=0.01, ha="left", color=INK, fontsize=TITLE, fontweight="bold")
-    fig.supxlabel(wrap(footnote, SMALL, w), x=0.01, ha="left", color=MUTED, fontsize=SMALL, linespacing=1.3)
+    if headline:  # the poster can title a figure itself
+        title = wrap(headline, TITLE, w)
+        fig.suptitle(title, x=0.01, ha="left", color=INK, fontsize=TITLE, fontweight="bold")
+    if footnote:
+        foot = wrap(footnote, SMALL, w)
+        fig.supxlabel(foot, x=0.01, ha="left", color=MUTED, fontsize=SMALL, linespacing=1.3)
     stub = any(r.get("evaluator") == "stub" for r in rows)
     if stub:
         fig.text(
@@ -592,7 +596,7 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
     lo, hi = min(min(vals), 0) - 2.5, max(vals) + 2.5
     # Budgets side by side: the poster gives F4 a wide, short slot in the right column.
     fig, axes = plt.subplots(
-        figsize=(1.6 * FIG_W, 3.6), layout="constrained", ncols=len(BUDGETS), sharex=True, sharey=True
+        figsize=(1.3 * FIG_W, 3.0), layout="constrained", ncols=len(BUDGETS), sharex=True, sharey=True
     )
     for ax, b in zip(axes, BUDGETS, strict=True):
         style(ax, "y")
@@ -656,11 +660,10 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
     fig.supylabel("best w>0 cell vs best activation-only\n(% lower val ppl)", color=BODY, fontsize=MAIN)
     lo, hi = axes[0].get_ylim()  # shared y: room under the lowest point for its "per linear" label
     axes[0].set_ylim(lo - 0.18 * (hi - lo), hi)
-    foot = f"Best feasible cells picked on val_subset; only the bytes are re-costed. {note}"
-    finish(
+    finish(  # titled by its poster panel; no footnote, to give the plot the room
         fig,
-        "Gain from weight protection by context length",
-        foot,
+        "",
+        "",
         out_dir,
         "f4_accounting",
         [*grid_select.values(), *grid_show.values()],
