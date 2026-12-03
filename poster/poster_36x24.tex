@@ -1,0 +1,8 @@
+% Print file: poster_wide.pdf (54 x 36 in) scaled to exactly 36 x 24 in. Build poster_wide.tex first,
+% then: tectonic poster_36x24.tex
+\documentclass{article}
+\usepackage[paperwidth=36in, paperheight=24in, margin=0pt]{geometry}
+\usepackage{pdfpages}
+\begin{document}
+\includepdf[pages=1, width=\paperwidth, height=\paperheight]{poster_wide.pdf}
+\end{document}

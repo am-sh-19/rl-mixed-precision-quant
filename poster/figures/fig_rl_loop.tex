@@ -12,6 +12,7 @@
 \definecolor{done}{HTML}{A3A3A0}
 \definecolor{todo}{HTML}{DEDEDB}
 \definecolor{off}{HTML}{ECECEA}
+\definecolor{vtwo}{HTML}{7FA82E} % RL v2 green, as in the charts
 
 \begin{document}
 \sansmath
@@ -55,7 +56,7 @@
 \def\gx{9.7}\def\gy{4.35}\def\gc{0.55}
 \fill[panel] (8.0,3.15) rectangle (16.3,8.3);
 \node[title] (ta) at (8.2,7.6) {Action $a_l$};
-\node[small, anchor=base west] at ($(ta.base east)+(0.3,0)$) {one of 25 pairs};
+\node[small, anchor=base west] at ($(ta.base east)+(0.3,0)$) {a $(w, a)$ pair};
 % feasible[row][col] for 1.5 MiB left (row 0 = weight 0%)
 \def\feas{{{0,1,1,1,0},{0,1,1,1,0},{0,1,1,0,0},{0,0,0,0,0},{0,0,0,0,0}}}% act 0 masked by the 0.5% floor
 \foreach \r in {0,...,4} {
@@ -79,13 +80,17 @@
 }
 \node[lbl, anchor=base] at (\gx+2.5*\gc,3.35) {act \%};
 \node[lbl, anchor=south, rotate=90] at (\gx-0.62,\gy+2.5*\gc) {weight \%};
+% RL v2's 9 pairs: one grid step from the uniform split (weight 0.5%, act 1%)
+\draw[vtwo, line width=2.6pt] (\gx+1*\gc,\gy) rectangle (\gx+4*\gc,\gy+3*\gc);
 % legend
 \fill[off] (12.75,6.05) rectangle ++(0.42,0.42);
 \draw[muted!70, line width=0.8pt] (12.75+0.12,6.05+0.12) -- (12.75+0.3,6.05+0.3);
-\node[note, anchor=base west] at (13.3,6.12) {masked: budget};
-\node[note, anchor=base west] at (13.3,5.55) {or act $<$ 0.5\%};
-\fill[accent] (12.75,4.6) rectangle ++(0.42,0.42);
-\node[note, anchor=base west] at (13.3,4.67) {chosen};
+\node[note, anchor=base west] at (13.3,6.12) {masked: over};
+\node[note, anchor=base west] at (13.3,5.62) {spending limit};
+\draw[vtwo, line width=2.6pt] (12.75,4.85) rectangle ++(0.42,0.42);
+\node[note, anchor=base west] at (13.3,4.92) {RL v2: 9 pairs};
+\fill[accent] (12.75,3.9) rectangle ++(0.42,0.42);
+\node[note, anchor=base west] at (13.3,3.97) {chosen};
 
 % ---------------- loop arrows ----------------
 \draw[arr] (\xcur-0.15,\by-0.06) -- (3.5,8.36);
@@ -97,11 +102,10 @@
 \node[note, anchor=base west] at (9.95,8.45) {spend cost$(a_l)$ of budget};
 
 % ---------------- evaluation and reward ----------------
-\fill[panel] (-0.25,0.0) rectangle (17.5,2.75);
+\fill[panel] (-0.25,0.55) rectangle (17.5,2.75);
 \node[anchor=base west] at (-0.05,2.0) {\main\bfseries After block 22:\ \mdseries PPL on WikiText-2 val subset};
 \node[lbl, anchor=base west] at (-0.05,1.1)
-  {$r = 10\,(\log\mathrm{PPL}_{\mathrm{ref}} - \log\mathrm{PPL})$, ref: uniform 0.5\% activations};
-\node[note, anchor=base west] at (-0.05,0.35) {$r = 0$ for blocks 1 to 21; $r$ trains $\pi$ (MaskablePPO)};
+  {$r = 10\,(\log\mathrm{PPL}_{\mathrm{ref}} - \log\mathrm{PPL})$, trains $\pi$ (MaskablePPO)};
 \draw[arr, rounded corners=10pt] (\xend+0.1,\by+0.5*\bw) -- (17.1,\by+0.5*\bw) -- (17.1,2.8);
 \draw[parr] (\xcur,2.8) -- ($(P)+(0,-1.05)$);
 \end{tikzpicture}
