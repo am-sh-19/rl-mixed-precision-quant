@@ -41,6 +41,7 @@ from rlmpq.results import git_dirty, latest_row, load_results
 INK, BODY, MUTED, GRID = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E6E6E3"
 ACCENT, OFF = "#F59C1E", "#F2F2EF"  # OFF: cells outside every budget
 ACCENT_LIGHT, BLUE = "#FACB86", "#1A86A8"  # F3: random search (light orange), fixed allocations (blue)
+GREEN = "#7FA82E"  # RL v2 (darker shade of the logo green), so it stands apart from RL v1
 SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
     "rl_joint": "RL v1",
@@ -100,15 +101,16 @@ def new_fig(height, **kw):
     return plt.subplots(figsize=(FIG_W, height), layout="constrained", **kw)
 
 
-def wrap(text, size):
+def wrap(text, size, width=FIG_W):
     """Wrap to the figure width: constrained layout does not wrap text (DejaVu Sans, ~0.57 em per char)."""
-    return textwrap.fill(text, int(FIG_W * 72 / (size * 0.57)), break_on_hyphens=False)
+    return textwrap.fill(text, int(width * 72 / (size * 0.57)), break_on_hyphens=False)
 
 
 def finish(fig, headline, footnote, out_dir, name, rows):
     """Headline, footnote, STUB watermark if any plotted row is a stub row; writes PDF and 200 dpi PNG."""
-    fig.suptitle(wrap(headline, TITLE), x=0.01, ha="left", color=INK, fontsize=TITLE, fontweight="bold")
-    fig.supxlabel(wrap(footnote, SMALL), x=0.01, ha="left", color=MUTED, fontsize=SMALL, linespacing=1.3)
+    w = 0.9 * fig.get_figwidth()  # margin for the wrap estimate
+    fig.suptitle(wrap(headline, TITLE, w), x=0.01, ha="left", color=INK, fontsize=TITLE, fontweight="bold")
+    fig.supxlabel(wrap(footnote, SMALL, w), x=0.01, ha="left", color=MUTED, fontsize=SMALL, linespacing=1.3)
     stub = any(r.get("evaluator") == "stub" for r in rows)
     if stub:
         fig.text(
@@ -303,7 +305,8 @@ def f1_precision(refs, env, out_dir, log):
         note = "" if method == "fp16" else f" ({r['ppl'] / fp16['ppl']:.1f}x)"
         items.append((tick, r["ppl"], f"{r['ppl']:.1f}{note}", hl))
         log.append(("F1", name, SHOW, r["ppl"], r["run_id"]))
-    fig, ax = new_fig(3.9)
+    # Smaller canvas than the other figures: the poster places F1 narrow, so this keeps its text legible.
+    fig, ax = plt.subplots(figsize=(0.7 * FIG_W, 0.7 * 3.9), layout="constrained")
     dot_plot(ax, items, top_pad=0.6)
     key = ((ACCENT, "4-bit activations"), (MUTED, "16-bit activations"))
     ax.legend(
@@ -512,7 +515,9 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         )
     for tick, ppl, text, seed_ppls in method_entries:
         name = tick.split("\n")[0]  # search methods orange (random lighter), static blue
-        colour = {LABEL["random"]: ACCENT_LIGHT, LABEL["static"]: BLUE}.get(name, ACCENT)
+        colour = {LABEL["random"]: ACCENT_LIGHT, LABEL["static"]: BLUE, LABEL["rl_anchored"]: GREEN}.get(
+            name, ACCENT
+        )
         if seed_ppls is not None:
             seed_dots.append((len(items), seed_ppls, colour))
         items.append((tick, ppl, text, colour))
@@ -523,10 +528,15 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     vals = [i[1] for i in items] + seeds
     pad = 0.12 * (max(vals) - min(vals))
     dot_plot(ax, items[::-1], top_pad=0.6, refs=seeds, linear=(min(vals) - pad, max(vals) + 3 * pad))
+    rl_colour = {LABEL["rl_joint"]: ACCENT, LABEL["rl_anchored"]: GREEN}
+    for label in ax.get_yticklabels():  # RL rows in their marker colour; bold would squeeze the axis
+        if colour := rl_colour.get(label.get_text().split("\n")[0]):
+            label.set_color(colour)
     for y, ppls, colour in seed_dots:  # one small dot per seed, just under the mean
         ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=colour, zorder=2, linewidths=0)
     key = (
-        (ACCENT, "RL search"),
+        (ACCENT, "RL v1"),
+        (GREEN, "RL v2"),
         (ACCENT_LIGHT, "random search"),
         (BLUE, "fixed allocation"),
         (MUTED, "control"),
@@ -535,7 +545,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         handles=[Line2D([], [], ls="", marker="o", ms=10, color=c, label=t) for c, t in key],
         loc="upper right",  # right-aligned so the row extends left under the tick labels
         bbox_to_anchor=(1.0, -0.16),
-        ncol=4,
+        ncol=5,
         frameon=False,
         fontsize=SMALL,
         handletextpad=0.1,
@@ -580,7 +590,10 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
         log.append(("F4", f"{name}: act-only a {pct(a[1])}", SHOW, ra["ppl"], ra["run_id"]))
         log.append(("F4", f"{name}: gap (%, plotted)", SHOW, value, f"{rj['run_id']}/{ra['run_id']}"))
     lo, hi = min(min(vals), 0) - 2.5, max(vals) + 2.5
-    fig, axes = new_fig(5.8, nrows=len(BUDGETS), sharex=True, sharey=True)
+    # Budgets side by side: the poster gives F4 a wide, short slot in the right column.
+    fig, axes = plt.subplots(
+        figsize=(1.6 * FIG_W, 3.6), layout="constrained", ncols=len(BUDGETS), sharex=True, sharey=True
+    )
     for ax, b in zip(axes, BUDGETS, strict=True):
         style(ax, "y")
         ax.axhline(0, color=MUTED, lw=1)
@@ -638,8 +651,11 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
         ax.yaxis.set_major_locator(MultipleLocator(4))
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}%"))
         ax.set_title(f"{pct(b)} budget", color=INK, fontsize=MAIN, loc="left")
-    axes[-1].set_xlabel("reference context (tokens)", color=BODY, fontsize=MAIN)
+    for ax in axes:
+        ax.set_xlabel("reference context (tokens)", color=BODY, fontsize=MAIN)
     fig.supylabel("best w>0 cell vs best activation-only\n(% lower val ppl)", color=BODY, fontsize=MAIN)
+    lo, hi = axes[0].get_ylim()  # shared y: room under the lowest point for its "per linear" label
+    axes[0].set_ylim(lo - 0.18 * (hi - lo), hi)
     foot = f"Best feasible cells picked on val_subset; only the bytes are re-costed. {note}"
     finish(
         fig,
