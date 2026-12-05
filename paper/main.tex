@@ -1,0 +1,415 @@
+% RLQ final report, MIT 6.5940 Fall 2026. Build: latexmk -pdf main.tex (from paper/).
+% Every result is a macro from ../poster/numbers.tex (scripts/poster_numbers.py) or numbers.tex
+% (scripts/paper_numbers.py), or a generated table in tables/; never type a result here.
+% Sentences marked "% PENDING: <experiment>" change when that experiment's rows land.
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2026}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{float}
+
+\graphicspath{{figures/}{../poster/figures/}}
+\input{../poster/numbers}
+\input{numbers}
+
+\newcommand{\pending}{\textcolor{gray}{pending}}
+\newcommand{\todobox}[1]{\par\noindent\fcolorbox{red}{red!6}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\color{red!70!black}\textbf{TODO (not finished text).} #1}}\par}
+\newcommand{\vone}{RL\,v1}
+\newcommand{\vtwo}{RL\,v2}
+\newcommand{\rvone}{Random\,v1}
+\newcommand{\rvtwo}{Random\,v2}
+
+\title{RLQ: Allocating One FP16 Budget Between Weight Channels and Activation Outliers in a 4-bit TinyLlama}
+
+\author{%
+  Steph Xu \And Amar Shah \And Taylor Pearlman \\
+  \AND
+  Team Quantum Waiters, MIT 6.5940 TinyML and Efficient Deep Learning, Fall 2026 \\
+  Code: \url{https://github.com/am-sh-19/rl-mixed-precision-quant}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Quantizing both the weights and the activations of TinyLlama~1.1B to 4 bits (W4A4) shrinks its linear layers from \nFpLinearGB{} to \nWFourLinearGB{}~GB, but WikiText-2 validation perplexity rises from \nFpValPpl{} to \nWFourAFourValPpl. Keeping a small set of values in FP16 recovers most of this loss. We ask whether a reinforcement-learning (RL) policy can split one fixed FP16 budget, 5\% of W4A4 weight memory (\nBudgetFiveMiB{}~MiB), between two kinds of exceptions, salient weight channels and per-token activation outliers, across the 22 decoder blocks better than simpler allocations do. We build a W4A4 system with both FP16 paths and byte-level memory accounting, and compare MaskablePPO allocation with uniform, static-saliency and random allocation under the same budget, calibration data, evaluation windows and evaluation counts. Both paths help, and the best uniform split (0.5\% of weight channels and 1\% of activations in every block) reaches \nUniJointPpl. A policy over the full action grid (\vone, 3 seeds, \nRlEvals{} evaluations each) ties random search (\nRlMean{} vs.\ \nRandMean) and beats static saliency (\nStaticPpl), but does not find the uniform split, which lies inside its search space. A residual policy restricted to one grid step around the uniform split (\vtwo) reaches \nRlVtwoPpl; random rollouts in the same restricted space reach \nRandVtwoPpl{} with the same \nRandVtwoEvals{} evaluations (1 seed each, preliminary). % PENDING: RL v2 and Random v2 seeds 1-2
+In our runs the uniform joint split is a strong baseline, and most of the improvement over it comes from anchoring the search there; whether learning adds to that is not yet resolved. All quantized numbers are validation numbers.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Four-bit weight quantization of large language models is close to lossless when a few salient weights are protected~\cite{lin2024awq,dettmers2024spqr,frantar2023gptq}. Quantizing activations to 4 bits as well is much harder, because a small number of activation channels carry values orders of magnitude larger than the rest~\cite{dettmers2022llmint8,xiao2023smoothquant}. On TinyLlama~1.1B~\cite{zhang2024tinyllama} at a 512-token context, 4-bit weights alone raise WikiText-2~\cite{merity2017wikitext} validation perplexity from \nFpValPplTwo{} to \nWFourASixteenValPpl{}, 4-bit activations alone to \nWSixteenAFourValPpl{}, and both together to \nWFourAFourValPpl{}, \nWFourAFourXFp$\times$ the FP16 value (Table~\ref{tab:paths}).
+
+Two known remedies keep a few values in FP16: outlier activation features~\cite{dettmers2022llmint8,zhao2024atom,ashkboos2024quik} and the weight channels that see large activations~\cite{lin2024awq,dettmers2024spqr}. Both cost memory, but at different rates: a protected weight channel is stored once, while protected activations are runtime memory that grows with context length. A fixed exception budget therefore has to be divided twice, between the two kinds of exception and among the layers. Because the layers' effects on perplexity interact, this is a combinatorial search, the kind of problem RL has been applied to for per-layer bit widths and pruning ratios~\cite{wang2019haq,he2018amc,elthakeb2020releq}.
+
+This project asks: \emph{under a fixed FP16 exception budget, can an RL policy split the budget between weight channels and activation outliers, block by block, better than uniform, static-saliency and random allocations?} As our proposal stated, the aim was a reproducible system and a controlled comparison, not state-of-the-art accuracy, and a clearly explained negative result is a valid outcome. Our contributions are:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item A W4A4 fake-quantization system for TinyLlama with two FP16 exception paths and memory accounting that the evaluator checks against the bytes it actually stores (Section~\ref{sec:method}), plus mechanism controls showing what each path needs in order to help (Section~\ref{sec:paths}).
+  \item A comparison of RL, random, static-saliency and uniform allocation at a 5\% budget, matched in calibration data, evaluation windows and evaluation counts, with seeds reported (Section~\ref{sec:main}).
+  \item The finding that a uniform joint split is a strong baseline that an RL policy over the full grid does not find in \nRlEvals{} evaluations, and an explanation based on the allocations it chooses (Section~\ref{sec:alloc}).
+  \item Preliminary, single-seed evidence that anchoring the search on the uniform split (residual policy learning~\cite{silver2018residual}) improves on it, and a matched random control showing that much of that improvement comes from the anchored action space itself (Sections~\ref{sec:main} and~\ref{sec:discussion}). % PENDING: RL v2 and Random v2 seeds 1-2
+\end{enumerate}
+
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Outlier and salience protection.} LLM.int8()~\cite{dettmers2022llmint8} computes activation outlier features in FP16; Atom~\cite{zhao2024atom} and QUIK~\cite{ashkboos2024quik} keep a fixed number of outlier channels per layer in higher precision for W4A4 inference. AWQ~\cite{lin2024awq} shows that protecting about 1\% of weight channels chosen by activation magnitude recovers most of the 4-bit weight loss, and SpQR~\cite{dettmers2024spqr} stores outlier weights sparsely in high precision. GPTQ~\cite{frantar2023gptq} is the standard calibration-based weight quantizer, and the Wanda score~\cite{sun2024wanda} is close to our channel score. In all of these, the amount of protection is set by a rule. Our two paths reimplement this known protection; what we study is how one budget is divided between them.
+
+\paragraph{Smoothing and rotation.} SmoothQuant~\cite{xiao2023smoothquant} migrates activation outliers into the weights, QuaRot~\cite{ashkboos2024quarot} removes them with orthogonal rotations, and QServe~\cite{lin2025qserve} co-designs W4A8 quantization with a serving system. These change the tensors so that fewer exceptions are needed. They are complementary to exception allocation; we did not combine them with it.
+
+\paragraph{Learned allocation.} RL has chosen per-layer bit widths~\cite{wang2019haq,elthakeb2020releq} and pruning ratios~\cite{he2018amc}, and AMQ~\cite{lee2025amq} searches per-layer LLM weight bit widths under a memory budget. Table~\ref{tab:novelty} places our search variable, the per-block split of one FP16 budget between two exception types, among them.
+
+\begin{table}[t]
+\caption{What is allocated, and how, in related work and in ours.}
+\label{tab:novelty}
+\centering\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.43\linewidth}>{\raggedright\arraybackslash}p{0.2\linewidth}@{}}
+\toprule
+Method & What is allocated & How \\
+\midrule
+HAQ~\cite{wang2019haq}, ReLeQ~\cite{elthakeb2020releq} & weight and activation bit widths per layer & RL \\
+AMC~\cite{he2018amc} & pruning ratio per layer & RL \\
+AMQ~\cite{lee2025amq} & LLM weight bit widths per layer, under a memory budget & AutoML search \\
+AWQ~\cite{lin2024awq}, SpQR~\cite{dettmers2024spqr} & salient weights & calibrated rule \\
+LLM.int8()~\cite{dettmers2022llmint8}, Atom~\cite{zhao2024atom} & outlier activation channels & fixed rule \\
+QUIK~\cite{ashkboos2024quik} & FP16 outlier features in weights and activations & fixed count per layer \\
+\textbf{Ours} & \textbf{one FP16 budget, per block, between weight channels and per-token activation outliers} & \textbf{RL (PPO)}, vs.\ uniform, static, random \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Quantization setup}
+
+We quantize the 154 linear layers of TinyLlama's 22 decoder blocks (seven per block: the $q$, $k$, $v$, $o$ projections and the gate, up and down projections). Embeddings, the output head, the attention matrix multiplications and the KV cache stay in FP16. Quantization is simulated (``fake''): tensors are quantized and immediately dequantized in FP16, so the numerical effect of 4-bit quantization is reproduced exactly, but there is no 4-bit kernel. We therefore report accuracy and accounted memory, and make no speed claims.
+
+\paragraph{Weights.} Weights use asymmetric round-to-nearest quantization in groups of 128 consecutive input channels per output row. For a group with minimum $m$ and maximum $M$, the scale is $s=(M-m)/15$ and the zero point $z=-m/s$, both stored in FP16, and
+\begin{equation}
+  Q_4(w) = s\,\bigl(\mathrm{clamp}(\mathrm{round}(w/s+z),\,0,\,15)-z\bigr).
+\end{equation}
+No clipping search, GPTQ, smoothing or rotation is applied, so uniform W4A4 is a plain baseline.
+
+\paragraph{Activations.} The input $x\in\mathbb{R}^{d}$ of each linear layer is quantized per token, symmetrically: $Q_4(x)=s\,\mathrm{clamp}(\mathrm{round}(x/s),-8,7)$ with $s=\max_i|x_i|/7$.
+
+\subsection{Two FP16 exception paths}
+\label{sec:paths-method}
+
+\begin{figure}[t]
+  \centering
+  \begin{minipage}[b]{0.475\linewidth}\centering
+    \includegraphics[width=\linewidth]{fig_exception_paths.pdf}
+    \caption{The two FP16 exception paths of one linear layer. \textbf{Activation path:} per token, the $k$ largest $|x_i|$ stay exact and are left out of the 4-bit scale. \textbf{Weight path:} the input channels with the highest activation-aware score keep exact FP16 columns and are left out of their group's range.}
+    \label{fig:paths}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.495\linewidth}\centering
+    \includegraphics[width=\linewidth]{fig_rl_loop.pdf}
+    \caption{RL formulation. The policy visits blocks 1 to 22 in order and picks an unmasked $(w,a)$ pair for each; the only reward arrives after block 22. \vone{} may choose any of 25 pairs, \vtwo{} only the 9 in the green box.}
+    \label{fig:rl}
+  \end{minipage}
+\end{figure}
+
+
+
+\paragraph{Activation path (per-token outliers).} For a fraction $a$ of a layer's $d$ input channels, let $O$ be the indices of the $k=\mathrm{round}(a\,d)$ largest $|x_i|$ of this token, $x_{\text{out}}$ the vector holding $x$ on $O$ and zero elsewhere, and $x_{\text{in}}=x-x_{\text{out}}$. The scale is computed from the inliers only, and
+\begin{equation}
+  \tilde x = Q_4(x_{\text{in}}) + x_{\text{out}},\qquad y=\tilde x\,\hat W^{\top}=Q_4(x_{\text{in}})\,\hat W^{\top}+x_{\text{out}}\,\hat W^{\top},
+\end{equation}
+where $\hat W$ is the quantized weight. This is the per-token decomposition of LLM.int8()~\cite{dettmers2022llmint8} applied at 4 bits. The outlier values and their indices are runtime memory: they are recomputed for every token.
+
+\paragraph{Weight path (salient channels).} Each input channel $c$ of a layer is scored once, on calibration data, by
+\begin{equation}
+  S_c = \operatorname{mean}_t |x_{t,c}|\cdot\|W_{:,c}\|_2,
+\end{equation}
+an activation-aware score in the spirit of AWQ~\cite{lin2024awq} and Wanda~\cite{sun2024wanda}. The top fraction $w$ of channels keep their exact FP16 columns; they are excluded from every group's minimum and maximum, so they no longer stretch the scale of the other weights in their group. The tensor stays dense; the extra memory is an FP16 sidecar of the protected columns plus an index. In the weight-path sweep, scoring by $\operatorname{mean}_t|x_{t,c}|$ alone gave results indistinguishable from $S_c$, so the benefit comes from activation magnitude.
+
+\subsection{Memory accounting and budget}
+\label{sec:memory}
+
+A block allocation is a pair $(w,a)$ applied to all seven of its linear layers. With $T$ the reference context length, its exception bytes are
+\begin{equation}
+  B(w,a)=\sum_{\text{linear }(d_{\text{in}},d_{\text{out}})}\Bigl[\mathrm{round}(w\,d_{\text{in}})\,(2d_{\text{out}}+4)+\mathrm{round}(a\,d_{\text{in}})\;T\,(2+4)\Bigr],
+\end{equation}
+that is, FP16 values plus int32 indices, with $T=\nRefTokens$ at batch size 1. The budget is a fraction of W4A4 weight memory: 4 bits per weight plus an FP16 scale and zero point per group of 128, over the \nQuantParamsM{}M quantized parameters. At 5\% this is \nBudgetFiveMiB{}~MiB. Three choices in this accounting matter for the results. First, activation bytes grow linearly with $T$: 0.5\% of activations costs \nActHalfMiB{}~MiB at \nRefTokens{} tokens but \nActHalfFourKMiB{}~MiB at 4,096 (Section~\ref{sec:context}). Second, the $q,k,v$ projections share one input, as do the gate and up projections, but we charge their outliers once per linear layer, which over-charges the activation path by \nSharedOvercharge$\times$. We kept this conservative choice. Most importantly, Eq.~(4) sums outlier storage over all 154 layers, as if every layer's outliers for $T$ tokens were kept at once. In a plain forward pass they are transient, and under a peak-resident count, activation-only $a=4\%$ (\nTopkFourValPpl) would fit and beat the best joint split. Which allocation is best is therefore a property of this convention, not of the model. At every evaluation the evaluator checks the weight-sidecar bytes it allocates, and the outlier bytes it builds for a \nRefTokens-token probe, against Eq.~(4) to within 1\%; this verifies the formula's implementation, not the convention.
+
+\subsection{Allocation as a search problem}
+
+A configuration is one $(w_l,a_l)$ per block $l=1,\dots,22$, each from the grid $\{0,0.5,1,2,4\}\%^2$, with $\sum_l B(w_l,a_l)$ within budget. The objective is perplexity on a fixed validation subset. Figure~\ref{fig:rl} shows the RL formulation.
+
+
+\paragraph{\vone{} (full grid).} The state is seven numbers: block position, a pace term (remaining budget per remaining block relative to the even share), per-block weight and activation salience from calibration, the previous block's $(w,a)$, and the fraction of the budget left. The action is one of 25 $(w,a)$ pairs. Actions the remaining budget cannot pay for are masked, as are actions with $a<0.5\%$ (the \emph{activation floor}): the budget for the floor of all later blocks is reserved, so every block gets at least 0.5\% activation protection. The reward is zero until block 22 and then
+\begin{equation}
+  r = 10\,\bigl(\log \mathrm{PPL}_{\text{ref}}-\log \mathrm{PPL}\bigr),
+\end{equation}
+where PPL is the perplexity of the whole configuration on the validation subset and the reference is the uniform configuration $a=0.5\%$, $w=0$. We train MaskablePPO~\cite{schulman2017ppo,huang2022masking,raffin2021sb3} (sb3-contrib) with one update every two episodes (44 steps, minibatch 22, 6 epochs), $\gamma=1$, GAE $\lambda=0.95$, entropy coefficient 0.01 and learning rate $5\times10^{-4}$. A run stops after \nRlEvals{} unique configurations have been evaluated.
+
+\paragraph{\vtwo{} (anchored, residual).} Following residual policy learning~\cite{silver2018residual}, \vtwo{} corrects a fixed base allocation instead of building one from scratch. The base is the best uniform split found by the grid sweep (Section~\ref{sec:grid}): $w=0.5\%$, $a=1\%$ in every block (\nAnchorMiB~MiB). Each block may move at most one grid step on each axis, giving 9 actions with $w\in\{0,0.5,1\}\%$ and $a\in\{0.5,1,2\}\%$. A spending cap masks any action costing more than twice the block's even share of the budget still left, so early blocks cannot spend what later blocks need. The reward has the same form with the base allocation as the reference, so a positive reward means beating the uniform split. Other settings match \vone; a run stops after \nRlVtwoEvals{} unique evaluations.
+
+\subsection{Baselines}
+
+\textbf{Uniform} splits use the same $(w,a)$ in every block; we scored all 25 grid cells. \textbf{Static saliency} greedily raises, one grid step at a time, the block and path with the largest gain per byte under a concave utility, $s_l\,\Delta\log(1+f/0.005)/\Delta\text{bytes}$, where $s_l$ is the block's calibration salience; it costs one evaluation. \textbf{\rvone} samples configurations by visiting blocks in random order and choosing uniformly among the affordable actions, with the same activation floor as \vone, and keeps the best of \nRandEvals{} unique configurations. \textbf{\rvtwo} is the matched control for \vtwo: uniformly random rollouts in \vtwo's environment, with the same 9 actions, floor, spending cap and number of evaluations (\nRandVtwoEvals), and no learning.
+
+For every search method the reported configuration is the one with the lowest perplexity on the validation subset; it is then scored once on the full validation split.
+
+\section{Experimental setup}
+\label{sec:setup}
+
+\paragraph{Model and data.} TinyLlama~1.1B~\cite{zhang2024tinyllama}, the 3T-token checkpoint at a fixed revision.\footnote{\path{TinyLlama/TinyLlama-1.1B-intermediate-step-1431k-3T}, revision \texttt{59f6f375}.} Calibration (channel scores and block salience) uses 128 windows of 512 tokens drawn with a fixed seed from C4~\cite{raffel2020c4}; the document indices and a token hash are committed. A check finds no shared 32-token sequence between these windows and WikiText-2 validation or test text. This rules out verbatim overlap but not reformatted copies.
+
+\paragraph{Splits and their roles.} Perplexity is measured on WikiText-2 in non-overlapping 512-token windows, with a BOS token only at the start of the stream. The search reward and every selection use the \emph{validation subset}, the first 64 windows of the validation split. Reported numbers are on the full validation split (585 windows). The validation subset is part of the full validation split, and the uniform split that \vtwo{} is anchored on was chosen with validation data, so reported validation numbers are not fully held out from selection. The test split is held out. Only FP16 has been scored on it (\nFpTestPpl); no quantized configuration has. % PENDING: test-split scores of final configs
+Our perplexity harness agrees with an independent Hugging Face implementation to within \nFpRefDiffPct\% on FP16. Zero-shot HellaSwag~\cite{zellers2019hellaswag} accuracy (acc\_norm, all 10,042 validation questions, lm-eval-harness~\cite{gao2023lmeval}) is measured once per configuration and never used for selection.
+
+\paragraph{Matching.} All methods in a comparison share the calibration draw, the budget, the evaluation windows and the memory accounting. \vone{} and \rvone{} each get \nRlEvals{} unique evaluations per seed; \vtwo{} and \rvtwo{} each get \nRlVtwoEvals. The two pairs therefore differ in evaluation count, and we compare them only within each pair. \vone{} and \rvone{} use 3 seeds; \vtwo{} and \rvtwo{} have 1 seed each so far. Every row states its seed count. Evaluation is deterministic, so the uniform grid cells and static saliency are single runs.
+
+\paragraph{Hardware and noise.} All results come from one environment: a Colab Tesla T4, batch size 8, one PyTorch version. Quantized perplexity is deterministic within a session but moves with GPU type and batch size, so we compare only rows from this environment. Two measured noise scales bound what we can resolve once activations are protected: changing the batch size from 8 to 1 shifts perplexity by \nBatchShiftActPct\% to \nBatchShiftBothPct\% (validation subset), and moving the weight fraction by one or two channels per layer spans \nChanSpreadPct\% (validation, five configurations). The uniform grid was scored in an earlier session than the searches; a later committed version of the grid script reproduced every cell exactly on the validation subset. A search with \nRlEvals{} evaluations takes about \nRlWallMin{} minutes on the T4, one with \nRlVtwoEvals{} about \nRlVtwoWallMin{} minutes.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Each exception path, and what makes it work}
+\label{sec:paths}
+
+\begin{table}[t]
+\caption{Precision and single-path results, WikiText-2 validation perplexity (T4, batch 8, deterministic; 1 run each unless seeds are given). \textbf{Left:} activation path at W4A4 with no weight protection, the same fraction $a$ in every block. \textbf{Right:} precision, and the weight path protecting 0.5\% of channels at $a=1\%$. MiB per fraction in Table~\ref{tab:grid}.}
+\label{tab:paths}
+\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{minipage}[t]{0.55\linewidth}\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Activation path & $a=0.5\%$ & $a=1\%$ \\
+\midrule
+per-token top-$k$, exact, out of scale (ours) & \nTopkHalfValPplTwo & \nTopkOneValPpl \\
+top-$k$ exact, still setting the scale & \nExactOnlyHalfValPpl & \nExactOnlyOneValPpl \\
+top-$k$ out of the scale, but quantized & \nScaleOnlyHalfValPpl & \nScaleOnlyOneValPpl \\
+fixed calibrated channels, every token & \nStaticActHalfValPpl & \nStaticActOneValPpl \\
+random channels per token (3 seeds) & \nRandActHalfMean & \nRandActOneMean \\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.42\linewidth}\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+Precision & Val ppl \\
+\midrule
+FP16 & \nFpValPplTwo \\
+W4A16 / W16A4 & \nWFourASixteenValPpl{} / \nWSixteenAFourValPpl \\
+W4A4, groups of 128 / 64 & \nWFourAFourValPpl{} / \nGSixtyFourValPpl \\
+\midrule
+Weight path ($w=0.5\%$, $a=1\%$) & \\
+\midrule
+none ($w=0$) & \nWNoneAtJointPpl \\
+activation-aware $S_c$ (ours) & \nUniJointPpl \\
+weight norm (data-free) & \nWNormAtJointPpl \\
+random (3 seeds, mean $\pm$ sd) & \nWRandAtJointMean{} $\pm$ \nWRandAtJointSd \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\end{table}
+
+Table~\ref{tab:paths} shows that activations, not weights, cause most of the W4A4 loss. With weights at 4 bits and activations unquantized, perplexity is \nWFourASixteenValPpl. With activations at 4 bits, it is \nWSixteenAFourValPpl{} even with FP16 weights.
+
+\paragraph{Activation path.} Keeping the top 0.5\%, 1\%, 2\% and 4\% of activations per token exact lowers W4A4 perplexity from \nWFourAFourValPpl{} to \nTopkHalfValPplTwo, \nTopkOneValPpl, \nTopkTwoValPpl{} and \nTopkFourValPpl. The controls show what this requires. Kept exact but still included in the scale, the outliers leave every other value coarsely rounded (\nExactOnlyHalfValPpl{} at 0.5\%). Removed from the scale but still quantized, they are clipped (\nScaleOnlyHalfValPpl). A fixed set of channels chosen on calibration data recovers only part of the gain (\nStaticActHalfValPpl), and random channels recover almost nothing (\nRandActHalfMean). The gain therefore comes from choosing the outliers per token by magnitude, keeping them exact, and setting the scale from the rest.
+
+\paragraph{Weight path.} With activations unprotected, weight protection lowers W4A4 perplexity only modestly and with no clear trend in $w$; the best weight-only cell is \nWOnlyBestPpl{} (Table~\ref{tab:grid}). Once activations are protected, weight protection helps consistently. At $a=1\%$, protecting 0.5\% of channels by $S_c$ lowers perplexity from \nWNoneAtJointPpl{} to \nUniJointPpl. Random channels recover nothing (\nWRandAtJointMean), so the FP16 columns themselves are not what helps; the data-free weight norm recovers about two thirds of the gain (\nWNormAtJointPpl).
+
+\subsection{Uniform joint grid}
+\label{sec:grid}
+
+\begin{figure}[t]
+  \centering
+  \begin{minipage}[b]{0.56\linewidth}\centering
+    \includegraphics[width=\linewidth]{f3_methods_5pct.pdf}
+    \caption{Validation perplexity by method at the 5\% budget. Small dots are individual seeds. \vone{} and \rvone{} use \nRlEvals{} evaluations per seed; \vtwo{} and \rvtwo{} each use 1 seed of \nRlVtwoEvals{} evaluations.}
+    \label{fig:methods}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.41\linewidth}\centering
+    \includegraphics[width=\linewidth]{f4_accounting.pdf}
+    \caption{Margin of the best uniform split with $w>0$ over the best activation-only split at 5\%, with the measured cells re-costed at other contexts. ``Per linear'' is our accounting; ``shared inputs'' stores the outliers of a tensor read by several layers only once.}
+    \label{fig:context}
+  \end{minipage}
+\end{figure}
+
+
+Table~\ref{tab:grid} and Figure~\ref{fig:grid} (Appendix~\ref{app:grid}) give all 25 uniform splits. Under the 5\% budget the best feasible cell is $w=0.5\%$, $a=1\%$ at \nUniJointPpl{} (\nUniJointMiB~MiB). The best activation-only cell is $a=2\%$ at \nUniActPpl{} (\nUniActMiB~MiB), and the best weight-only cell is far worse (\nWOnlyBestPpl). Splitting the budget between the two paths is therefore better than spending all of it on either: the joint cell is \nUniJointVsActPct\% below the best activation-only cell (Section~\ref{sec:context} shows how this depends on the accounting). Raising $w$ from 0.5\% to 1\% does not help at any activation level; for example, $w=1\%$, $a=0.5\%$ costs \nWOneAHalfMiB~MiB and gives \nWOneAHalfPpl. No uniform split uses the remaining \nUniSlackMiB~MiB of the budget productively, so methods that spend all of it are not automatically better.
+
+\subsection{Main comparison at the 5\% budget}
+\label{sec:main}
+
+\begin{table}[t]
+\caption{Methods at the 5\% budget (\nBudgetFiveMiB~MiB), WikiText-2 validation perplexity, Tesla T4, batch 8, one C4 calibration draw. Search methods report the configuration with the lowest validation-subset perplexity, scored once on full validation. ``Evals'': unique configurations evaluated per seed. Rows marked \pending{} are planned and will be filled from committed rows. $^\dagger$No floor, and earlier PPO and reward settings (Section~\ref{sec:main}).}
+\label{tab:main}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Method & Val ppl & MiB & Evals & Seeds & Note \\
+\midrule
+FP16 & \nFpValPplTwo & -- & -- & -- & reference \\
+Uniform W4A4 & \nWFourAFourValPpl & 0.0 & -- & -- & reference \\
+Uniform, activation-only ($a=2\%$) & \nUniActPpl & \nUniActMiB & -- & 1 run & best activation-only cell \\
+Uniform joint ($w=0.5\%$, $a=1\%$) & \nUniJointPpl & \nUniJointMiB & -- & 1 run & best uniform cell \\
+Static saliency & \nStaticPpl & \nStaticMiB & 1 & 1 run & no floor \\
+\midrule
+\rvone{} & \nRandMean{} $\pm$ \nRandSd & \nRandMiB & \nRandEvals & 3 & $a\ge0.5\%$ floor \\
+\vone{} & \nRlMean{} $\pm$ \nRlSd & \nRlMiB & \nRlEvals & 3 & $a\ge0.5\%$ floor \\
+\rvone{}, no floor & \nRandNoFloorPpl & \nRandNoFloorMiB & \nRandEvals & 1 & ablation \\
+\vone{}, no floor$^\dagger$ & \nRlNoFloorPpl & \nRlNoFloorMiB & \nRlEvals & 1 & earlier settings \\
+\midrule
+\rvtwo{} (anchored) & \nRandVtwoPpl & \nRandVtwoMiB & \nRandVtwoEvals & 1 & preliminary \\
+\vtwo{} (anchored) & \nRlVtwoPpl & \nRlVtwoMiB & \nRlVtwoEvals & 1 & preliminary \\
+\rvtwo{}, seeds 1--2 & \pending & \pending & \nRandVtwoEvals & 2 & matched control \\ % PENDING: Random v2 seeds 1-2
+\vtwo{}, seeds 1--2 & \pending & \pending & \nRlVtwoEvals & 2 & \\ % PENDING: RL v2 seeds 1-2
+\midrule
+RL, weights only & \pending & \pending & \pending & \pending & ablation (B7) \\ % PENDING: B7 ablations
+RL, activations only & \pending & \pending & \pending & \pending & ablation (B7) \\ % PENDING: B7 ablations
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:main} and Figure~\ref{fig:methods} show the main comparison.
+
+\paragraph{\vone{} ties random search and trails the uniform split.} Over 3 seeds, \vone{} reaches \nRlMean{} $\pm$ \nRlSd{} and \rvone{} \nRandMean{} $\pm$ \nRandSd, with the same \nRlEvals{} evaluations per seed, so the two are tied. Every seed of both is below static saliency (\nStaticPpl). Both means are also below the best activation-only split (\nUniActPpl), but for the worst seeds the margin is within the noise scales, so we read that comparison as a tie. Both trail the uniform joint split (\nUniJointPpl): \vone{} is \nRlVsUniJointPct\% worse while using more memory (\nRlMiB{} vs.\ \nUniJointMiB~MiB). The gap is several times the noise scales of Section~\ref{sec:setup}. The uniform split lies inside both search spaces, since it satisfies the floor and fits the budget, but neither method found it.
+
+\paragraph{The activation floor.} Without the 0.5\% activation floor (1 seed), \rvone{} left some blocks with no activation protection and reached only \nRandNoFloorPpl, worse than static saliency; only the floor differs from the 3-seed runs. The first \vone{} run without the floor performed similarly poorly (\nRlNoFloorPpl), but it also used earlier PPO settings and an earlier reward reference and scale, so it does not isolate the floor. All reported \vone{} and \rvone{} runs use the floor.
+
+\paragraph{\vtwo{} and its matched random control.} Our poster compared \vtwo{} only with the uniform split; this report adds the matched random control. \vtwo{} reaches \nRlVtwoPpl, \nRlVtwoVsUniPct\% below the uniform split it is anchored on (1 seed, \nRlVtwoEvals{} evaluations, preliminary). It spends almost the whole budget (\nRlVtwoMiB{} vs.\ \nUniJointMiB~MiB for the uniform split). \rvtwo{}, with no learning but the same action space, cap, floor and evaluation count, reaches \nRandVtwoPpl{} (\nRandVtwoMiB~MiB), \nRandVtwoVsUniPct\% below the uniform split. \vtwo{} is \nRlVtwoVsRandVtwoPct\% below \rvtwo{}. That difference is only a few times the noise scales above and rests on one seed of each, so it does not yet establish that the policy learned something beyond what the anchored space provides. % PENDING: RL v2 and Random v2 seeds 1-2
+Our pre-registered success criterion, beating the best uniform split by more than 1\% over 3 seeds, is not met. % PENDING: RL v2 seeds 1-2
+
+\subsection{How the searches spend the budget}
+\label{sec:alloc}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{f5_allocations.pdf}
+  \caption{Per-block allocations of the reported configurations: weight-channel fraction (left) and activation-outlier fraction (right) in each of the 22 decoder blocks. \vone{} spends its weight budget in the first blocks and leaves late blocks at the activation floor; \vtwo{} and \rvtwo{} stay within one grid step of the uniform split (bottom row).}
+  \label{fig:alloc}
+\end{figure}
+
+Figure~\ref{fig:alloc} shows why \vone{} misses the uniform split. In every seed it spends at least \nRlEarlyWeightMinPct\% of its weight-channel bytes in blocks 1 to 11 (mean \nRlEarlyWeightPct\%), against at most \nRandEarlyWeightMaxPct\% for \rvone{} (mean \nRandEarlyWeightPct\%). It also leaves between \nRlLateFloorMin{} and \nRlLateFloorMax{} of the last 11 blocks at the activation floor with no weight protection. Calibration salience is highest in the first three blocks, and the masks allow any affordable action, so a policy can spend early what late blocks would need. Reaching the uniform split requires the same middle action in all 22 blocks, which uniformly random rollouts over 25 actions almost never produce. The spending cap and the anchoring of \vtwo{} remove both obstacles: the uniform split is at the center of its action space, and no block can spend more than twice its share. Within that space \vtwo{} settles on a simple pattern, mostly alternating between the anchor's cheaper neighbor (no weight channels, $a=1\%$) and the step up on both axes ($w=1\%$, $a=2\%$); a hand-written rule of this kind, which we have not evaluated, would be the natural non-learned baseline.
+
+\subsection{Zero-shot HellaSwag}
+
+
+Zero-shot HellaSwag acc\_norm (\%, one configuration per method; for \vone{} the seed with the lowest validation perplexity; \vtwo{} 1 seed, scored in a later session; standard error $\approx$\nHsSe{} points) is \nHsFp{} for FP16, \nHsRl{} for \vone, \nHsRlVtwo{} for \vtwo, \nHsUni{} for the uniform split, \nHsStatic{} for static saliency and \nHsWFourAFour{} for uniform W4A4 (chance is 25\%). FP16 exceptions repair most of the damage, but the task does not separate the protected methods: they lie within \nHsRange{} points of each other, less than one standard error, and all sit about \nHsGap{} points (\nHsGapZ{} standard errors) below FP16. The perplexity differences among protected configurations reported here do not show up on this task.
+
+\subsection{Exception memory depends on context length}
+\label{sec:context}
+
+
+Protected activations are runtime memory, so the same allocation costs more at longer contexts. When the measured grid cells are re-costed under our per-linear accounting (Figure~\ref{fig:context}), the joint split beats activation-only at 256 and 512 tokens; at 1,024 the best feasible cell is activation-only, and at 2,048 no cell with weight protection fits. If outliers of shared inputs are stored once, the joint split wins at every context we tried. Our conclusions therefore hold for a 512-token reference context and this accounting, not in general.
+
+\subsection{Additional results (in progress)}
+\label{sec:pending}
+
+This subsection will hold \vtwo{} and \rvtwo{} seeds 1--2, the \vtwo{} tuning sweep, the RL weights-only and activations-only ablations, and test-split scores of the final selected configurations.
+\todobox{Placeholder. Fill only from committed \texttt{results/final\_*.jsonl} rows through \texttt{scripts/paper\_numbers.py}; delete this box before submission.} % PENDING: RL v2 seeds, Random v2 seeds, B8 tuning, B7 ablations, test split
+
+\section{Discussion and limitations}
+\label{sec:discussion}
+
+\paragraph{Why \vone{} does not find the uniform split.} \vone{} has one terminal reward per 22-step episode, about 50 policy updates in \nRlEvals{} episodes, and a state in which the salience of most blocks after the first three is nearly the same. It learned a coherent but poor rule, spending on the early, salient blocks (Section~\ref{sec:alloc}), while random search spreads its spending and does as well. The uniform split is one point in a space of $25^{22}$ configurations, so a small search is unlikely to hit it. This is a sample-efficiency limitation, and it argues for always reporting a uniform reference: without one, \vone{} would look like a clear improvement over static saliency.
+
+\paragraph{What \vtwo{} versus \rvtwo{} does and does not show.} Anchoring on the uniform split and capping per-block spending turn a hard search into an easy one: even random rollouts in the anchored space beat the uniform split (1 seed). \vtwo's margin over \rvtwo{} is smaller than its margin over the uniform split and rests on one seed, so at present most of \vtwo's improvement is explained by the action space. % PENDING: RL v2 and Random v2 seeds 1-2
+Both anchored methods also spend more than the uniform split (\vtwo: \nRlVtwoExtraMiB~MiB more), so part of their gain may come from using that memory; no uniform cell whose cost lies between the two does better (Section~\ref{sec:grid}).
+
+\paragraph{Limitations.}
+(i)~\vtwo{} and \rvtwo{} have 1 seed each, and HellaSwag covers one configuration per method. % PENDING: RL v2 seeds 1-2, HellaSwag for more seeds
+(ii)~Rewards and selections use the first 64 validation windows and the \vtwo{} anchor was chosen on validation, so validation numbers are not fully independent of selection. The search methods also report the best of \nRlEvals{} or \nRlVtwoEvals{} configurations against a single uniform point, which favors them; no quantized configuration has been scored on test. % PENDING: test-split scores of final configs
+(iii)~All rows come from one T4 setting and one C4 calibration draw; repeated sessions in that setting reproduced exactly, but other GPU types were not measured. Differences below a few times the noise scales of Section~\ref{sec:setup} should be read as ties.
+(iv)~The budget counts activation outliers summed over layers at a 512-token context with per-linear charging (Section~\ref{sec:memory}, Figure~\ref{fig:context}), not peak-resident memory, and ignores the compute of selecting outliers per token.
+(v)~Quantization is simulated: memory is accounted, not deployed, and we make no speed claims.
+(vi)~We test one model, one budget and a 5-level grid, with no smoothing or rotation baseline; the RL weights-only and activations-only ablations, which would test whether a learned split between the paths is needed, have not been run. % PENDING: B7 ablations
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We built a reproducible W4A4 system for TinyLlama~1.1B with two FP16 exception paths that share one memory budget, with checked accounting. Controls show that each path helps only in a specific form: activation outliers must be chosen per token, kept exact and removed from the scale, and weight channels must be chosen by activation-aware scores. A uniform split of the budget between the two paths beats activation-only and weight-only splits, static saliency, random search and an RL policy over the full grid. A residual policy anchored on that split improves on it, but so does random search in the same anchored space (1 seed each), so whether RL adds value beyond a good anchor is not yet settled. % PENDING: RL v2 and Random v2 seeds 1-2
+For allocating FP16 exceptions, a well-chosen uniform split is the baseline any learned method has to beat.
+
+\bibliographystyle{plain}
+{\small\bibliography{references}}
+
+\appendix
+
+\section{Full uniform grid}
+\label{app:grid}
+
+\begin{table}[h]
+\caption{All 25 uniform splits: WikiText-2 validation perplexity and exception MiB (in parentheses; \texttt{memory.py}, 512-token reference, per linear). Grey cells exceed the 5\% budget (\nBudgetFiveMiB~MiB); bold is the best feasible cell, the anchor of \vtwo. Tesla T4, batch 8, deterministic, 1 run each; run\_ids in \texttt{paper/tables/joint\_grid.tex}.}
+\label{tab:grid}
+\centering\small
+\input{tables/joint_grid}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.6\linewidth]{f2_joint_grid.pdf}
+  \caption{Validation perplexity and exception MiB of the 25 uniform splits. Cells beyond the line exceed the 5\% budget (\nBudgetFiveMiB~MiB); the outlined cell is the best feasible one on the validation subset, and also on full validation.}
+  \label{fig:grid}
+\end{figure}
+
+\section{Hyperparameters and settings}
+
+\begin{table}[H]
+\caption{Search settings. Authoritative values are in \texttt{src/rlmpq/rl/train\_ppo.py}, \texttt{src/rlmpq/rl/env.py} and \texttt{scripts/run\_search.py}.}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Setting & \vone & \vtwo \\
+\midrule
+Actions & 25 $(w,a)$ pairs & 9 pairs, one grid step around $(0.5\%,1\%)$ \\
+Activation floor & $a\ge0.5\%$ & $a\ge0.5\%$ \\
+Spending limit & remaining budget & $2\times$ even share of what is left \\
+Reward reference & uniform $a=0.5\%$, $w=0$ & uniform $w=0.5\%$, $a=1\%$ \\
+Reward & \multicolumn{2}{l}{$10(\log\mathrm{PPL}_{\text{ref}}-\log\mathrm{PPL})$ on the validation subset, at block 22} \\
+Unique evaluations & \nRlEvals & \nRlVtwoEvals \\
+PPO & \multicolumn{2}{l}{MaskablePPO; 44 steps per update, minibatch 22, 6 epochs, $\gamma=1$, $\lambda=0.95$,} \\
+& \multicolumn{2}{l}{entropy 0.01, learning rate $5\times10^{-4}$} \\
+Selection & \multicolumn{2}{l}{lowest validation-subset perplexity, then scored once on full validation} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Reproduction}
+
+All results are rows in \texttt{results/final\_*.jsonl}, each with a \texttt{run\_id}, git commit, GPU, batch size, library versions and calibration hash. Every number in this report is a macro generated from named run\_ids by \texttt{scripts/poster\_numbers.py} and \texttt{scripts/paper\_numbers.py} (both have a \texttt{--check} mode), and the figures are generated by \texttt{scripts/make\_figures.py --paper}. Main commands, on a Colab T4:
+{\footnotesize
+\begin{verbatim}
+pip install -e ".[model,rl,dev]"
+python scripts/run_calibration.py            # C4 windows, scores, salience
+python scripts/check_calibration_overlap.py  # expect 0 shared 32-token runs
+python scripts/run_baselines.py --method fp16 --include-test
+python scripts/run_joint_grid.py             # 25 uniform cells (+ --controls)
+python scripts/run_act_path.py               # activation sweep and controls
+python scripts/run_b6_colab.py               # static, RL v1, Random v1
+python scripts/run_search.py --method rl_anchored --evaluator torch \
+    --budget 0.05 --min-act-frac 0.005 --episodes 300 \
+    --max-unique-evals 300 --write-final
+python scripts/run_search.py --method random_anchored --evaluator torch \
+    --budget 0.05 --min-act-frac 0.005 --n 300 --write-final
+python scripts/run_hellaswag.py
+python scripts/paper_numbers.py && python scripts/make_figures.py --paper
+\end{verbatim}
+}
+
+\newpage
+\input{checklist}
+
+\end{document}

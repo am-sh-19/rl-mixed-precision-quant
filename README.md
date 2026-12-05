@@ -84,6 +84,7 @@ src/rlmpq/
   baselines/       static saliency and random valid search             (B)
 scripts/           run_search.py, run_baselines.py, check_ppl_reference.py, make_figures.py
 poster/            poster.tex and figures                              (C)
+paper/             final report: main.tex (latexmk -pdf), numbers.tex from scripts/paper_numbers.py
 docs/              proposal and WORKSTREAMS.md
 ```
 

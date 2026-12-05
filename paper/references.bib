@@ -1,0 +1,175 @@
+% Poster references [1]-[13], README's GPTQ and Wanda, and the datasets, tools and RL methods the paper uses.
+% Venues checked Dec 2026 (AMQ, QUIK, ReLeQ, QServe against ACL Anthology / arXiv / MLSys listings).
+
+@inproceedings{dettmers2022llmint8,
+  title     = {{LLM.int8()}: 8-bit Matrix Multiplication for Transformers at Scale},
+  author    = {Dettmers, Tim and Lewis, Mike and Belkada, Younes and Zettlemoyer, Luke},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2022}
+}
+
+@inproceedings{xiao2023smoothquant,
+  title     = {{SmoothQuant}: Accurate and Efficient Post-Training Quantization for Large Language Models},
+  author    = {Xiao, Guangxuan and Lin, Ji and Seznec, Mickael and Wu, Hao and Demouth, Julien and Han, Song},
+  booktitle = {International Conference on Machine Learning (ICML)},
+  year      = {2023}
+}
+
+@inproceedings{lin2024awq,
+  title     = {{AWQ}: Activation-aware Weight Quantization for On-Device {LLM} Compression and Acceleration},
+  author    = {Lin, Ji and Tang, Jiaming and Tang, Haotian and Yang, Shang and Chen, Wei-Ming and Wang, Wei-Chen and Xiao, Guangxuan and Dang, Xingyu and Gan, Chuang and Han, Song},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  year      = {2024}
+}
+
+@inproceedings{wang2019haq,
+  title     = {{HAQ}: Hardware-Aware Automated Quantization with Mixed Precision},
+  author    = {Wang, Kuan and Liu, Zhijian and Lin, Yujun and Lin, Ji and Han, Song},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  year      = {2019}
+}
+
+@inproceedings{he2018amc,
+  title     = {{AMC}: {AutoML} for Model Compression and Acceleration on Mobile Devices},
+  author    = {He, Yihui and Lin, Ji and Liu, Zhijian and Wang, Hanrui and Li, Li-Jia and Han, Song},
+  booktitle = {European Conference on Computer Vision (ECCV)},
+  year      = {2018}
+}
+
+@inproceedings{zhao2024atom,
+  title     = {Atom: Low-Bit Quantization for Efficient and Accurate {LLM} Serving},
+  author    = {Zhao, Yilong and Lin, Chien-Yu and Zhu, Kan and Ye, Zihao and Chen, Lequn and Zheng, Size and Ceze, Luis and Krishnamurthy, Arvind and Chen, Tianqi and Kasikci, Baris},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  year      = {2024}
+}
+
+@inproceedings{dettmers2024spqr,
+  title     = {{SpQR}: A Sparse-Quantized Representation for Near-Lossless {LLM} Weight Compression},
+  author    = {Dettmers, Tim and Svirschevski, Ruslan and Egiazarian, Vage and Kuznedelev, Denis and Frantar, Elias and Ashkboos, Saleh and Borzunov, Alexander and Hoefler, Torsten and Alistarh, Dan},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024}
+}
+
+@inproceedings{ashkboos2024quarot,
+  title     = {{QuaRot}: Outlier-Free 4-Bit Inference in Rotated {LLMs}},
+  author    = {Ashkboos, Saleh and Mohtashami, Amirkeivan and Croci, Maximilian L. and Li, Bo and Cameron, Pashmina and Jaggi, Martin and Alistarh, Dan and Hoefler, Torsten and Hensman, James},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2024}
+}
+
+@article{zhang2024tinyllama,
+  title   = {{TinyLlama}: An Open-Source Small Language Model},
+  author  = {Zhang, Peiyuan and Zeng, Guangtao and Wang, Tianduo and Lu, Wei},
+  journal = {arXiv preprint arXiv:2401.02385},
+  year    = {2024}
+}
+
+@inproceedings{ashkboos2024quik,
+  title     = {{QUIK}: Towards End-to-end 4-Bit Inference on Generative Large Language Models},
+  author    = {Ashkboos, Saleh and Markov, Ilia and Frantar, Elias and Zhong, Tingxuan and Wang, Xincheng and Ren, Jie and Hoefler, Torsten and Alistarh, Dan},
+  booktitle = {Proceedings of the Conference on Empirical Methods in Natural Language Processing (EMNLP)},
+  pages     = {3355--3371},
+  year      = {2024}
+}
+
+@inproceedings{lin2025qserve,
+  title     = {{QServe}: {W4A8KV4} Quantization and System Co-design for Efficient {LLM} Serving},
+  author    = {Lin, Yujun and Tang, Haotian and Yang, Shang and Zhang, Zhekai and Xiao, Guangxuan and Gan, Chuang and Han, Song},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  year      = {2025}
+}
+
+@inproceedings{lee2025amq,
+  title     = {{AMQ}: Enabling {AutoML} for Mixed-precision Weight-Only Quantization of Large Language Models},
+  author    = {Lee, Sangjun and Woo, Seung-taek and Jin, Jungyu and Lee, Changhun and Park, Eunhyeok},
+  booktitle = {Proceedings of the Conference on Empirical Methods in Natural Language Processing (EMNLP)},
+  pages     = {35532--35550},
+  year      = {2025}
+}
+
+@article{elthakeb2020releq,
+  title   = {{ReLeQ}: A Reinforcement Learning Approach for Automatic Deep Quantization of Neural Networks},
+  author  = {Elthakeb, Ahmed T. and Pilligundla, Prannoy and Mireshghallah, Fatemeh and Yazdanbakhsh, Amir and Esmaeilzadeh, Hadi},
+  journal = {IEEE Micro},
+  volume  = {40},
+  number  = {5},
+  year    = {2020}
+}
+
+@inproceedings{frantar2023gptq,
+  title     = {{GPTQ}: Accurate Post-Training Quantization for Generative Pre-trained Transformers},
+  author    = {Frantar, Elias and Ashkboos, Saleh and Hoefler, Torsten and Alistarh, Dan},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023}
+}
+
+@inproceedings{sun2024wanda,
+  title     = {A Simple and Effective Pruning Approach for Large Language Models},
+  author    = {Sun, Mingjie and Liu, Zhuang and Bair, Anna and Kolter, J. Zico},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024}
+}
+
+@article{schulman2017ppo,
+  title   = {Proximal Policy Optimization Algorithms},
+  author  = {Schulman, John and Wolski, Filip and Dhariwal, Prafulla and Radford, Alec and Klimov, Oleg},
+  journal = {arXiv preprint arXiv:1707.06347},
+  year    = {2017}
+}
+
+@inproceedings{huang2022masking,
+  title     = {A Closer Look at Invalid Action Masking in Policy Gradient Algorithms},
+  author    = {Huang, Shengyi and Onta{\~n}{\'o}n, Santiago},
+  booktitle = {The International FLAIRS Conference Proceedings},
+  volume    = {35},
+  year      = {2022}
+}
+
+@article{raffin2021sb3,
+  title   = {{Stable-Baselines3}: Reliable Reinforcement Learning Implementations},
+  author  = {Raffin, Antonin and Hill, Ashley and Gleave, Adam and Kanervisto, Anssi and Ernestus, Maximilian and Dormann, Noah},
+  journal = {Journal of Machine Learning Research},
+  volume  = {22},
+  number  = {268},
+  pages   = {1--8},
+  year    = {2021}
+}
+
+@article{silver2018residual,
+  title   = {Residual Policy Learning},
+  author  = {Silver, Tom and Allen, Kelsey and Tenenbaum, Josh and Kaelbling, Leslie},
+  journal = {arXiv preprint arXiv:1812.06298},
+  year    = {2018}
+}
+
+@inproceedings{merity2017wikitext,
+  title     = {Pointer Sentinel Mixture Models},
+  author    = {Merity, Stephen and Xiong, Caiming and Bradbury, James and Socher, Richard},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2017}
+}
+
+@article{raffel2020c4,
+  title   = {Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer},
+  author  = {Raffel, Colin and Shazeer, Noam and Roberts, Adam and Lee, Katherine and Narang, Sharan and Matena, Michael and Zhou, Yanqi and Li, Wei and Liu, Peter J.},
+  journal = {Journal of Machine Learning Research},
+  volume  = {21},
+  number  = {140},
+  pages   = {1--67},
+  year    = {2020}
+}
+
+@inproceedings{zellers2019hellaswag,
+  title     = {{HellaSwag}: Can a Machine Really Finish Your Sentence?},
+  author    = {Zellers, Rowan and Holtzman, Ari and Bisk, Yonatan and Farhadi, Ali and Choi, Yejin},
+  booktitle = {Proceedings of the Annual Meeting of the Association for Computational Linguistics (ACL)},
+  year      = {2019}
+}
+
+@misc{gao2023lmeval,
+  title        = {A Framework for Few-Shot Language Model Evaluation},
+  author       = {Gao, Leo and Tow, Jonathan and Abbasi, Baber and Biderman, Stella and Black, Sid and DiPofi, Anthony and Foster, Charles and Golding, Laurence and Hsu, Jeffrey and Le Noac'h, Alain and Li, Haonan and McDonell, Kyle and Muennighoff, Niklas and Ociepa, Chris and Phang, Jason and Reynolds, Laria and Schoelkopf, Hailey and Skowron, Aviya and Sutawika, Lintang and Tang, Eric and Thite, Anish and Wang, Ben and Wang, Kevin and Zou, Andy},
+  howpublished = {Zenodo},
+  doi          = {10.5281/zenodo.10256836},
+  year         = {2023}
+}

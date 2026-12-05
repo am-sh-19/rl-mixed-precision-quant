@@ -19,4 +19,12 @@ poster/*.out
 poster/*.snm
 poster/*.toc
 poster/figures/*_STUB.*
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/figures/*_STUB.*
 *.zip
