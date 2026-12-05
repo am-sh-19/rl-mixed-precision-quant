@@ -10,6 +10,10 @@ F3 f3_methods_5pct    best feasible weight-only, activation-only and uniform joi
                       of results/final_<method>.jsonl at that budget
 F4 f4_accounting      joint vs activation-only gap at other reference contexts and with shared inputs
 
+--paper writes the report's variants to paper/figures: F2-F4 at the 5% budget only (the one budget searched),
+F3 with Random v2 (random_anchored, the matched control for RL v2) and no in-image title, and
+F5 f5_allocations, the per-block (weight, activation) fractions each search method chose.
+
 The joint grid is the one (GPU, batch size, torch, calibration draw) block of final_joint_grid.jsonl with all
 25 cells on both splits; the reference rows come from their own final files, in the same environment when
 they have it. Every cell is chosen on val_subset and shown on val. The latest row wins wherever the files
@@ -42,6 +46,7 @@ INK, BODY, MUTED, GRID = "#1F1F1F", "#4F4F4F", "#8A8A8A", "#E6E6E3"
 ACCENT, OFF = "#F59C1E", "#F2F2EF"  # OFF: cells outside every budget
 ACCENT_LIGHT, BLUE = "#FACB86", "#1A86A8"  # F3: random search (light orange), fixed allocations (blue)
 GREEN = "#7FA82E"  # RL v2 (darker shade of the logo green), so it stands apart from RL v1
+GREEN_LIGHT = "#C9DE97"  # Random v2 (--paper), as random v1 is a lighter RL v1
 SEQ = LinearSegmentedColormap.from_list("blue", ["#EDF4FC", "#2a78d6", "#0E3A70"])  # one hue, light to dark
 LABEL = {
     "rl_joint": "RL v1",
@@ -51,7 +56,8 @@ LABEL = {
     "rl_weight_only": "RL, weights only",
     "rl_act_only": "RL, activations only",
 }
-PRELIMINARY = {"rl_anchored"}  # shown with "preliminary" until it has 3 seeds
+PAPER_LABEL = {"random_anchored": "Random v2"}  # --paper: RL v2's matched control in the anchored space
+PRELIMINARY = {"rl_anchored", "random_anchored"}  # shown with "preliminary" until it has 3 seeds
 RUN_METHODS = tuple(LABEL)  # search methods F3 adds, from committed results/final_<method>.jsonl
 RANDOM_CONTROL = f"{METHOD}_random_layer"  # run_joint_grid.py --controls: seeded random weight channels
 F1_ROWS = (  # (method, printed name, tick label, highlighted: activations at 4 bits), top to bottom
@@ -63,6 +69,7 @@ F1_ROWS = (  # (method, printed name, tick label, highlighted: activations at 4 
 CELLS = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
 SELECT, SHOW = "val_subset", "val"  # cells are chosen on SELECT, their SHOW perplexity is plotted
 F3_BUDGET = BUDGETS[0]
+ALL_BUDGETS = BUDGETS  # main() narrows BUDGETS to the first for --paper
 PPL_TICKS = (10, 20, 50, 100, 200)
 # Sized for the poster. POSTER_W mirrors poster.tex: a 0.30\paperwidth column of the 48 in poster, figure at
 # 0.96\linewidth (13.8 in). Every figure is FIG_W wide, so it is scaled by POSTER_W / FIG_W = 2.88 and TITLE,
@@ -375,7 +382,7 @@ def best_tags(grid_select, spread):
     return {k: "best " + ", ".join(v) for k, v in tags.items()}
 
 
-def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
+def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log, paper=False):
     wfs, afs = WEIGHT_FRAC_GRID, ACT_FRAC_GRID
     ppl = np.array([[grid_show[(w, a)]["ppl"] for a in afs] for w in wfs])
     mib = np.array([[grid_show[(w, a)]["exception_bytes"] / MIB for a in afs] for w in wfs])
@@ -420,7 +427,7 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
                 )
                 ax.text(j, i - 0.31, tags[(i, j)], ha="center", va="center", color=color, fontsize=SMALL)
             log.append(("F2", f"cell w {pct(w)} a {pct(a)}", SHOW, ppl[i, j], grid_show[(w, a)]["run_id"]))
-    for b, ls in zip(BUDGETS, ("--", "-"), strict=True):
+    for b, ls in zip(BUDGETS, ("--", "-")[-len(BUDGETS) :], strict=True):
         frontier(ax, mib <= caps[b], ls, f"{pct(b)} budget, {caps[b]:.1f} MiB")
     ax.set_xticks(range(len(afs)), [pct(f) for f in afs], color=BODY)
     ax.set_yticks(range(len(wfs)), [pct(f) for f in wfs], color=BODY)
@@ -439,7 +446,7 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
     )
     finish(
         fig,
-        "Validation perplexity over the weight and activation grid",
+        "" if paper else "Validation perplexity over the weight and activation grid",
         foot,
         out_dir,
         "f2_joint_grid",
@@ -447,7 +454,7 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log):
     )
 
 
-def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, log):
+def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, log, paper=False):
     best = best_cells(grid_select, F3_BUDGET)
     base_entries = []  # (tick label, printed name, row), bottom to top
     for kind, name, short in (
@@ -467,13 +474,14 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         if len(seed_rows) == 1:
             r = seed_rows[0]
             seeds = "1 seed, preliminary" if m in PRELIMINARY else "1 seed"
-            tick = f"{LABEL[m]}\n(1 run)" if m == "static" else f"{LABEL[m]}\n({seeds})"
+            name = {**LABEL, **PAPER_LABEL}[m]
+            tick = f"{name}\n(1 run)" if m == "static" else f"{name}\n({seeds})"
             ppl = r["ppl"]
             text = f"{ppl:.2f} ({r['exception_bytes'] / MIB:.1f} MiB)"
             method_entries.append((tick, ppl, text, None))
             n_eval = r.get("n_configs_evaluated")
             suffix = f" (n={n_eval})" if n_eval is not None else ""
-            log.append(("F3", f"{LABEL[m]}{suffix}", SHOW, ppl, r["run_id"]))
+            log.append(("F3", f"{name}{suffix}", SHOW, ppl, r["run_id"]))
         else:
             ppls = [r["ppl"] for r in seed_rows]
             mean, sd = statistics.mean(ppls), statistics.stdev(ppls)
@@ -519,9 +527,12 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         )
     for tick, ppl, text, seed_ppls in method_entries:
         name = tick.split("\n")[0]  # search methods orange (random lighter), static blue
-        colour = {LABEL["random"]: ACCENT_LIGHT, LABEL["static"]: BLUE, LABEL["rl_anchored"]: GREEN}.get(
-            name, ACCENT
-        )
+        colour = {
+            LABEL["random"]: ACCENT_LIGHT,
+            LABEL["static"]: BLUE,
+            LABEL["rl_anchored"]: GREEN,
+            PAPER_LABEL["random_anchored"]: GREEN_LIGHT,
+        }.get(name, ACCENT)
         if seed_ppls is not None:
             seed_dots.append((len(items), seed_ppls, colour))
         items.append((tick, ppl, text, colour))
@@ -542,6 +553,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         (ACCENT, "RL v1"),
         (GREEN, "RL v2"),
         (ACCENT_LIGHT, "random search"),
+        *(((GREEN_LIGHT, "random, anchored"),) if any(m in PAPER_LABEL for m, _ in methods) else ()),
         (BLUE, "fixed allocation"),
         (MUTED, "control"),
     )
@@ -549,7 +561,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         handles=[Line2D([], [], ls="", marker="o", ms=10, color=c, label=t) for c, t in key],
         loc="upper right",  # right-aligned so the row extends left under the tick labels
         bbox_to_anchor=(1.0, -0.16),
-        ncol=5,
+        ncol=3 if len(key) > 5 else 5,
         frameon=False,
         fontsize=SMALL,
         handletextpad=0.1,
@@ -557,7 +569,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         markerscale=0.8,
     )
     log += [("F3", f"reference {name}", SHOW, r["ppl"], r["run_id"]) for r, name in lines]
-    headline = f"Perplexity by method at a {pct(F3_BUDGET)} budget"
+    headline = "" if paper else f"Perplexity by method at a {pct(F3_BUDGET)} budget"
     search_rows_all = [r for _, seed_rows in methods for r in seed_rows]
     wo_cell = base_entries[0][0].split("\n")[1]
     # Caveats (selection split, search floor, environment) are in the poster caption, not repeated here.
@@ -596,8 +608,14 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
     lo, hi = min(min(vals), 0) - 2.5, max(vals) + 2.5
     # Budgets side by side: the poster gives F4 a wide, short slot in the right column.
     fig, axes = plt.subplots(
-        figsize=(1.3 * FIG_W, 3.0), layout="constrained", ncols=len(BUDGETS), sharex=True, sharey=True
+        figsize=(1.3 * FIG_W / 2 * len(BUDGETS) if len(BUDGETS) > 1 else 0.8 * FIG_W, 3.0),
+        layout="constrained",
+        ncols=len(BUDGETS),
+        sharex=True,
+        sharey=True,
+        squeeze=False,
     )
+    axes = list(axes[0])
     for ax, b in zip(axes, BUDGETS, strict=True):
         style(ax, "y")
         ax.axhline(0, color=MUTED, lw=1)
@@ -670,6 +688,67 @@ def f4_accounting(grid_select, grid_show, note, out_dir, log):
     )
 
 
+def f5_allocations(methods, grid_show, out_dir, log):
+    """Per-block weight and activation fractions of every committed search result and the uniform joint
+    cell, one row each (--paper). Rows are the configs the val numbers in F3 were measured on."""
+    rows = []  # (label, row)
+    order = ("rl_joint", "random", "rl_anchored", "random_anchored", "static")
+    names = {**LABEL, **PAPER_LABEL}
+    by_m = dict(methods)
+    for m in order:
+        for r in sorted(by_m.get(m, []), key=lambda r: r["seed"]):
+            seeds = len(by_m[m])
+            rows.append((names[m] + (f", seed {r['seed']}" if seeds > 1 else ""), r))
+    best = best_cells(grid_show, F3_BUDGET)["joint"]
+    uni = grid_show[best]
+    n = TINYLLAMA.n_layers
+    fig, axes = plt.subplots(  # printed near full width in the report, so text at MAIN/SMALL stays legible
+        figsize=(FIG_W, 0.2 * (len(rows) + 1) + 1.0), layout="constrained", ncols=2, sharey=True
+    )
+    labels = [lab for lab, _ in rows] + [f"Uniform w {pct(best[0])}, a {pct(best[1])}"]
+    cmap = LinearSegmentedColormap.from_list(
+        "lvl", ["#FFFFFF", "#2a78d6", "#0E3A70"], N=len(WEIGHT_FRAC_GRID)
+    )
+    for ax, field, grid, title in (
+        (axes[0], "weight_frac", WEIGHT_FRAC_GRID, "weight channels in FP16"),
+        (axes[1], "act_frac", ACT_FRAC_GRID, "activation outliers in FP16"),
+    ):
+        mat = [[a[field] for a in r["config"]["allocs"]] for _, r in rows]
+        mat.append([dict(zip(("weight_frac", "act_frac"), best, strict=True))[field]] * n)
+        idx = np.array([[grid.index(v) for v in row] for row in mat])
+        ax.imshow(idx, cmap=cmap, vmin=0, vmax=len(grid) - 1, aspect="auto", interpolation="nearest")
+        for i in range(idx.shape[0] + 1):
+            ax.axhline(i - 0.5, color="white", lw=1.2)
+        for j in range(n + 1):
+            ax.axvline(j - 0.5, color="white", lw=0.4)
+        ax.axhline(idx.shape[0] - 1.5, color=INK, lw=1.2)
+        style(ax, None)
+        ax.set_xticks([0, 5, 10, 15, 21], ["1", "6", "11", "16", "22"], color=BODY)
+        ax.set_xlabel("decoder block", color=BODY, fontsize=SMALL)
+        ax.set_title(title, color=INK, fontsize=SMALL, loc="left")
+    assert WEIGHT_FRAC_GRID == ACT_FRAC_GRID  # one colour key serves both panels
+    handles = [
+        Rectangle((0, 0), 1, 1, fc=cmap(i / (len(WEIGHT_FRAC_GRID) - 1)), ec=MUTED, lw=0.5)
+        for i in range(len(WEIGHT_FRAC_GRID))
+    ]
+    fig.legend(
+        handles,
+        [pct(g) for g in WEIGHT_FRAC_GRID],
+        loc="outside lower center",
+        ncol=len(WEIGHT_FRAC_GRID),
+        frameon=False,
+        fontsize=SMALL,
+        handlelength=1.2,
+        columnspacing=1.0,
+        handletextpad=0.4,
+    )
+    axes[0].set_yticks(range(len(labels)), labels, color=INK, fontsize=SMALL)
+    for lab, r in rows:
+        log.append(("F5", lab, SHOW, r["ppl"], r["run_id"]))
+    log.append(("F5", labels[-1], SHOW, uni["ppl"], uni["run_id"]))
+    finish(fig, "", "", out_dir, "f5_allocations", [r for _, r in rows] + [uni])
+
+
 def warn_uncommitted(paths):
     try:
         dirty = git_dirty(*map(str, paths))
@@ -685,9 +764,14 @@ def warn_uncommitted(paths):
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--results-dir", default="results", help="folder holding the final_*.jsonl files")
-    p.add_argument("--out", default="poster/figures")
+    p.add_argument("--out", default=None, help="default poster/figures, or paper/figures with --paper")
     p.add_argument("--env", help="substring of the grid block to plot, if several are complete")
     p.add_argument("--allow-stub", action="store_true")
+    p.add_argument(
+        "--paper",
+        action="store_true",
+        help="report variants (5%% budget, Random v2 in F3, F5 allocations); default --out paper/figures",
+    )
     p.add_argument(
         "--allow-mixed-env",
         action="store_true",
@@ -699,6 +783,12 @@ def main(argv=None):
         help="plot search rows calibrated on a different C4 draw than the joint grid",
     )
     a = p.parse_args(argv)
+    global BUDGETS, RUN_METHODS
+    BUDGETS, RUN_METHODS = (
+        (ALL_BUDGETS[:1], (*LABEL, *PAPER_LABEL)) if a.paper else (ALL_BUDGETS, tuple(LABEL))
+    )
+    if a.out is None:
+        a.out = "paper/figures" if a.paper else "poster/figures"
     # Grid rows only from final_joint_grid.jsonl, the table's source, so figures and table cite the same rows:
     # other files reuse the method name joint_grid for other experiments (final_env_sensitivity: batch sizes).
     grid_rows, grid_paths = load_final(a.results_dir, [METHOD], a.allow_stub)
@@ -760,14 +850,17 @@ def main(argv=None):
     note = f"1 C4 calibration draw, {env[0]}."  # check_grid: exactly one draw
     spread, noise = noise_spread(grid_rows, key)
     log = []
-    f1_precision(refs, env, a.out, log)
-    f2_joint_grid(grid_select, grid_show, spread, note, a.out, log)
+    if not a.paper:  # the report gives the 2x2 as a table
+        f1_precision(refs, env, a.out, log)
+    f2_joint_grid(grid_select, grid_show, spread, note, a.out, log, a.paper)
     for r in noise:
         log.append(
             ("F2", f"noise-floor w {pct(r['config']['meta']['weight_frac'])}", SELECT, r["ppl"], r["run_id"])
         )
-    f3_methods(refs, grid_select, grid_show, randoms, methods, note, a.out, log)
+    f3_methods(refs, grid_select, grid_show, randoms, methods, note, a.out, log, a.paper)
     f4_accounting(grid_select, grid_show, note, a.out, log)
+    if a.paper:
+        f5_allocations(methods, grid_show, a.out, log)
     k = POSTER_W / FIG_W
     print(
         f"placed {POSTER_W:.1f} in wide: x{k:.2f}; title {TITLE * k:.1f} pt, main {MAIN * k:.1f}, "

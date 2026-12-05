@@ -318,3 +318,26 @@ def test_search_mismatched_calibration_refused_unless_allowed(results, no_render
         _main(mod, results)
     log = _main(mod, results, "--allow-mixed-calib")
     assert any(rid == "stat_bad_calib" for *_, rid in log)
+
+
+def test_paper_mode_adds_random_v2_and_allocations_and_keeps_poster_budgets(results, no_render):
+    allocs = [{"weight_frac": 0.005, "act_frac": 0.01}] * TINYLLAMA.n_layers
+    for m, ppl in (("rl_anchored", 30.0), ("random_anchored", 31.0)):
+        r = _row(m, "val", ppl, m, 8.0, budget=0.05, final=True, allocs=allocs)
+        r["config"]["meta"] |= {"calibration_ids_sha256": "d0", "min_act_frac": 0.005}
+        r["n_configs_evaluated"] = 300
+        _write(results / f"final_{m}.jsonl", [r])
+    mod = _script()
+    log = mod.main(["--results-dir", str(results), "--out", str(results / "paper"), "--paper"])
+    assert {p.stem for p in (results / "paper").iterdir()} == {
+        "f2_joint_grid",
+        "f3_methods_5pct",
+        "f4_accounting",
+        "f5_allocations",
+    }
+    f3 = {what: rid for fig, what, _, _, rid in log if fig == "F3"}
+    assert f3["Random v2 (n=300)"] == "random_anchored" and f3["RL v2 (n=300)"] == "rl_anchored"
+    assert not any("10%" in what for _, what, *_ in log)  # report variants show the 5% budget only
+    poster = _main(mod, results)  # a later poster run still draws both budgets and no Random v2
+    assert any("10%" in what for _, what, *_ in poster)
+    assert not any("Random v2" in what for _, what, *_ in poster)
