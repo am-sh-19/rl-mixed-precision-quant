@@ -960,3 +960,118 @@ def test_search_rows_record_best_val_subset_ppl(tmp_path: Path):
         r["ppl"] for r in load_results(tmp_path / "r.jsonl", allow_stub=True) if r["split"] == "val_subset"
     ]
     assert out.final_rec.config["meta"]["best_val_subset_ppl"] == pytest.approx(min(trial_ppl))
+
+
+def _import_score_test():
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import score_test
+
+    return score_test
+
+
+def _committed_val_row(results: Path, run_id: str = "abc12345") -> dict:
+    cfg = QuantConfig.uniform(0.05, weight_frac=0.005, act_frac=0.01)
+    cfg = QuantConfig.from_dict(
+        {**cfg.to_dict(), "meta": {"exp_id": "B9.1-01", "pace_cap": 1.5, "notches": 1, "gpu": "Tesla T4"}}
+    )
+    res = StubEvaluator().evaluate(cfg, split="val")
+    rec = build_record(
+        "rl_anchored", "torch", 0.05, 1, cfg, res, "val", is_final=True, n_configs_evaluated=300
+    )
+    rec.run_id = run_id
+    results.mkdir(exist_ok=True)
+    (results / "B9.1.jsonl").write_text(json.dumps(rec.__dict__) + "\n")
+    (results / "B9.1-01.trials.jsonl").write_text(json.dumps(rec.__dict__) + "\n")  # ignored
+    return json.loads((results / "B9.1.jsonl").read_text())
+
+
+def test_score_test_scores_the_validation_pick_once(tmp_path: Path):
+    score_test = _import_score_test()
+    results = tmp_path / "results"
+    row = _committed_val_row(results)
+    assert score_test.find_val_row("abc12345", results, committed_only=False) == row
+
+    splits: list[str] = []
+
+    class _Counting(StubEvaluator):
+        def evaluate(self, cfg, split="val_subset"):
+            splits.append(split)
+            return super().evaluate(cfg, split=split)
+
+    out = results / "B9.2.jsonl"
+    rec = score_test.score_test(_Counting(), row, "B9.2-02", out)
+    assert splits == ["test"]
+    assert (rec.method, rec.seed, rec.split, rec.is_final) == ("rl_anchored", 1, "test", True)
+    assert rec.config["allocs"] == row["config"]["allocs"]
+    meta = rec.config["meta"]
+    assert meta["exp_id"] == "B9.2-02" and meta["selected_from"] == "abc12345"
+    assert meta["selected_from_exp_id"] == "B9.1-01" and meta["pace_cap"] == 1.5
+    assert "gpu" not in meta  # validation provenance is not copied onto the test row
+    assert len(load_results(out, allow_stub=True)) == 1
+
+    # A second test score for the same method, budget and seed is refused before evaluating, from any step.
+    with pytest.raises(RuntimeError, match="test split already recorded"):
+        score_test.score_test(_Counting(), row, "B9.3-01", results / "B9.3.jsonl")
+    assert splits == ["test"]
+
+
+def test_score_test_rejects_bad_sources(tmp_path: Path):
+    score_test = _import_score_test()
+    results = tmp_path / "results"
+    row = _committed_val_row(results)
+    with pytest.raises(ValueError, match="found 0"):
+        score_test.find_val_row("missing0", results, committed_only=False)
+    (results / "B9.1.jsonl").write_text(json.dumps({**row, "split": "test"}) + "\n")
+    with pytest.raises(ValueError, match="not a final validation row"):
+        score_test.find_val_row("abc12345", results, committed_only=False)
+    with pytest.raises(ValueError, match="experiment ID"):
+        score_test.score_test(StubEvaluator(), row, "test-run", results / "B9.2.jsonl")
+
+
+def test_score_test_refuses_a_second_environment_in_one_step(tmp_path: Path):
+    score_test = _import_score_test()
+    results = tmp_path / "results"
+    row = _committed_val_row(results)
+    out = results / "B9.2.jsonl"
+    score_test.score_test(StubEvaluator(), row, "B9.2-02", out)
+
+    class _OtherTorch(StubEvaluator):
+        def evaluate(self, cfg, split="val_subset"):
+            res = super().evaluate(cfg, split=split)
+            return EvalResult(res.ppl, res.exception_bytes, extra={**res.extra, "torch": "other"})
+
+    with pytest.raises(SystemExit, match="was scored in"):
+        score_test.score_test(_OtherTorch(), {**row, "seed": 2}, "B9.2-03", out)
+    assert len(load_results(out, allow_stub=True)) == 1
+
+
+def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monkeypatch):
+    score_test = _import_score_test()
+    monkeypatch.setattr(score_test, "fp16_reference", lambda split: None)
+    results = tmp_path / "results"
+    row = _committed_val_row(results)
+    row["config"]["meta"] |= {"batch_size": 8, "torch": "2.x", "calibration_ids_sha256": "aaa"}
+
+    class _FakeTorch(StubEvaluator):
+        name = "torch"
+
+        def __init__(self, gpu, calib):
+            super().__init__()
+            self.env, self.batch_size, self.calib = {"gpu": gpu, "torch": "2.x"}, 8, calib
+
+        def evaluate(self, cfg, split="val_subset"):
+            res = super().evaluate(cfg, split=split)
+            return EvalResult(res.ppl, res.exception_bytes, extra={"calibration_ids_sha256": self.calib})
+
+    out = results / "B9.2.jsonl"
+    with pytest.raises(SystemExit, match="was scored in"):  # another GPU: refused before evaluating
+        score_test.score_test(_FakeTorch("NVIDIA L4", "aaa"), row, "B9.2-02", out)
+    with pytest.raises(SystemExit, match="calibration data differs"):
+        score_test.score_test(_FakeTorch("Tesla T4", "bbb"), row, "B9.2-02", out)
+    assert not out.exists()
+    rec = score_test.score_test(_FakeTorch("Tesla T4", "aaa"), row, "B9.2-02", out)
+    assert rec.split == "test"
