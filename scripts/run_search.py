@@ -15,9 +15,9 @@ from pathlib import Path
 
 from rlmpq.baselines.search import random_policy_search, random_search, static_saliency, uniform_fill_search
 from rlmpq.config import QuantConfig
-from rlmpq.eval.provenance import fp16_reference, out_path
+from rlmpq.eval.provenance import assert_env_matches, fp16_reference, out_path
 from rlmpq.evaluator import Evaluator, get_evaluator
-from rlmpq.results import RunRecord
+from rlmpq.results import RunRecord, load_results
 from rlmpq.rl import train_ppo
 from rlmpq.rl.controller import SearchController
 
@@ -266,6 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
+    p.add_argument("--match-env", default=None, help="step file whose GPU, batch, versions to match")
     p.add_argument(
         "--exp-id",
         default=None,
@@ -296,6 +297,8 @@ def main(argv: list[str] | None = None) -> None:
         ev = get_evaluator("torch", **ev_kwargs)
     else:
         ev = get_evaluator("stub")
+    if a.match_env:  # before any evaluation, so a drifted VM spends nothing
+        assert_env_matches(ev, load_results(a.match_env, allow_stub=True), a.match_env)
 
     outcome = run_search(
         ev,

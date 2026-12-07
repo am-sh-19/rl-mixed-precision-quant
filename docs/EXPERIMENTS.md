@@ -110,9 +110,16 @@ RL seed 0 (B8.1-04) is the run the frozen settings were chosen from, so its test
 
 ### B9.3: uniform splits that fill the budget
 
-The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 MiB) leaves part of the 5% budget unspent, while the RL picks use almost all of it. This step compares against uniform splits sized to the same memory as RL. For each weight fraction in 0, 0.25, 0.5, 0.75 and 1%, `uniform_fill` adds the most activation exceptions that still fit (in steps of 0.05%), giving 5 splits of 24.2 to 24.4 MiB. Like the searches, it keeps the best one on the quick subset, reports it on validation, and scores it once on test. It runs in one Colab session pinned to the B9.2 library versions (`transformers` 5.24.1, `datasets` 5.0.1), so its rows are comparable with the B9.2 test rows.
+The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 MiB) leaves part of the 5% budget unspent, while the RL picks use almost all of it. This step compares RL against uniform splits sized to the same memory.
+
+- **Candidates (`uniform_fill`).** Weight fractions from 0 to 1% in steps of 0.05% (about one channel of a 2048-wide linear), the same in every block. Each gets the most activation exceptions that still fit, in steps of 0.05%, with the same 0.5% activation floor as RL. That gives 21 splits of 23.97 to 24.46 MiB. The fractions are off the action grid; the quantizer and the memory accounting take any fraction.
+- **Selection.** As in the searches: the best on the quick subset is reported on validation, then scored once on test. It is deterministic and evaluates 21 configurations, not 300; tables say so.
+- **One environment.** The run must match the B9.2 rows on GPU, batch size, torch, transformers, datasets and Python (`--match-env results/B9.2.jsonl`), checked before any evaluation.
+- **Order.** The validation pick is committed and pushed before its test score is taken, on the same VM.
+- **Decision rule, fixed before running.** Compare test perplexity with the RL seeds not used for tuning (B9.2-02 and B9.2-03). RL beats the budget-filling uniform split if the uniform test perplexity is above the higher of the two. If it falls between the lowest and highest of the three RL seeds, the result is a tie. If it is below the lowest RL seed, the uniform split wins. Whatever the outcome, it is reported.
 
 | Run | What | Seed | run_id | Status |
 |---|---|---|---|---|
-| B9.3-01 | `uniform_fill`: 5 budget-filling uniform splits, best on the quick subset, reported on validation | 0 | pending | planned |
-| B9.3-02 | test score of the B9.3-01 pick (`score_test.py`) | 0 | pending | planned |
+| B9.3-01 | `uniform_fill` with 5 weight fractions (0 to 1% in 0.25% steps) | 0 | none | stopped after 2 quick-subset evaluations, before validation or test, when review asked for a finer sweep and a pre-evaluation environment check |
+| B9.3-02 | `uniform_fill`, 21 weight fractions, best on the quick subset, reported on validation | 0 | pending | planned |
+| B9.3-03 | test score of the B9.3-02 pick (`score_test.py`) | 0 | pending | planned |

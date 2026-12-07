@@ -10,12 +10,12 @@ import numpy as np
 import pytest
 
 from rlmpq.baselines.search import (
-    UNIFORM_FILL_WEIGHT_FRACS,
     random_search,
     random_valid,
     static_saliency,
     uniform_fill_act_frac,
     uniform_fill_search,
+    uniform_fill_weight_fracs,
 )
 from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from rlmpq.evaluator import EvalResult, SalienceStats, StubEvaluator
@@ -1046,14 +1046,22 @@ def test_score_test_refuses_a_second_environment_in_one_step(tmp_path: Path):
     out = results / "B9.2.jsonl"
     score_test.score_test(StubEvaluator(), row, "B9.2-02", out)
 
-    class _OtherTorch(StubEvaluator):
-        def evaluate(self, cfg, split="val_subset"):
-            res = super().evaluate(cfg, split=split)
-            return EvalResult(res.ppl, res.exception_bytes, extra={**res.extra, "torch": "other"})
+    calls: list[str] = []
 
-    with pytest.raises(SystemExit, match="was scored in"):
+    class _OtherTorch(StubEvaluator):
+        env = {"torch": "other"}
+
+        def evaluate(self, cfg, split="val_subset"):
+            calls.append(split)
+            return super().evaluate(cfg, split=split)
+
+    with pytest.raises(SystemExit, match="was scored in"):  # refused before evaluating
         score_test.score_test(_OtherTorch(), {**row, "seed": 2}, "B9.2-03", out)
-    assert len(load_results(out, allow_stub=True)) == 1
+    with pytest.raises(SystemExit, match="was scored in"):  # and against a reference step file
+        score_test.score_test(
+            _OtherTorch(), {**row, "seed": 2}, "B9.3-02", results / "B9.3.jsonl", match_env=out
+        )
+    assert calls == [] and len(load_results(out, allow_stub=True)) == 1
 
 
 def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monkeypatch):
@@ -1085,7 +1093,10 @@ def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monke
 
 
 def test_uniform_fill_fills_the_budget_and_picks_on_val_subset(tmp_path: Path):
-    for w in UNIFORM_FILL_WEIGHT_FRACS:
+    weights = uniform_fill_weight_fracs(0.05, 0.005)
+    assert weights[0] == 0.0 and weights[1] == 0.0005
+    assert not is_feasible(QuantConfig.uniform(0.05, round(weights[-1] + 0.0005, 6), 0.005))
+    for w in weights:
         a = uniform_fill_act_frac(0.05, w)
         assert is_feasible(QuantConfig.uniform(0.05, w, a))
         assert not is_feasible(QuantConfig.uniform(0.05, w, round(a + 0.0005, 6)))  # nothing left to add
@@ -1098,8 +1109,8 @@ def test_uniform_fill_fills_the_budget_and_picks_on_val_subset(tmp_path: Path):
             return super().evaluate(cfg, split=split)
 
     ev = _Counting()
-    best, res, trials = uniform_fill_search(ev, 0.05)
-    assert len(trials) == len(UNIFORM_FILL_WEIGHT_FRACS) and set(splits) == {"val_subset"}
+    best, res, trials = uniform_fill_search(ev, 0.05, min_act_frac=0.005)
+    assert len(trials) == len(weights) and set(splits) == {"val_subset"}
     assert all(len({(a.weight_frac, a.act_frac) for a in c.allocs}) == 1 for c, _ in trials)
     assert res.ppl == min(r.ppl for _, r in trials) and best.meta["method"] == "uniform_fill"
 
@@ -1109,6 +1120,8 @@ def test_uniform_fill_fills_the_budget_and_picks_on_val_subset(tmp_path: Path):
     import run_search
 
     splits.clear()
-    out = run_search.run_search(ev, "uniform_fill", 0.05, runs_path=tmp_path / "r.jsonl", exp_id="B9.3-01")
-    assert splits.count("val") == 1 and out.n_unique == len(UNIFORM_FILL_WEIGHT_FRACS)
+    out = run_search.run_search(
+        ev, "uniform_fill", 0.05, min_act_frac=0.005, runs_path=tmp_path / "r.jsonl", exp_id="B9.3-01"
+    )
+    assert splits.count("val") == 1 and out.n_unique == len(weights)
     assert out.final_rec.method == "uniform_fill" and out.final_rec.config["meta"]["exp_id"] == "B9.3-01"

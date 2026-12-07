@@ -160,10 +160,21 @@ def random_policy_search(
     return best[0], best[1], trials
 
 
-UNIFORM_FILL_WEIGHT_FRACS: tuple[float, ...] = (0.0, 0.0025, 0.005, 0.0075, 0.01)
+UNIFORM_FILL_STEP = 0.0005  # 0.05%: about one channel of a 2048-wide linear
 
 
-def uniform_fill_act_frac(budget_frac: float, weight_frac: float, step: float = 0.0005) -> float:
+def uniform_fill_weight_fracs(
+    budget_frac: float, min_act_frac: float = 0.0, step: float = UNIFORM_FILL_STEP
+) -> tuple[float, ...]:
+    """Weight fractions 0, step, 2*step, ... up to the largest that still fits with `min_act_frac`."""
+    out, k = [], 0
+    while is_feasible(QuantConfig.uniform(budget_frac, round(k * step, 6), min_act_frac)):
+        out.append(round(k * step, 6))
+        k += 1
+    return tuple(out)
+
+
+def uniform_fill_act_frac(budget_frac: float, weight_frac: float, step: float = UNIFORM_FILL_STEP) -> float:
     """Largest activation fraction, a multiple of `step`, that a uniform split with `weight_frac` in every
     block can add without exceeding the budget. Off the action grid on purpose: it fills the budget."""
     k = 0
@@ -175,13 +186,15 @@ def uniform_fill_act_frac(budget_frac: float, weight_frac: float, step: float = 
 def uniform_fill_search(
     ev: Evaluator,
     budget_frac: float,
-    weight_fracs: tuple[float, ...] = UNIFORM_FILL_WEIGHT_FRACS,
+    weight_fracs: tuple[float, ...] | None = None,
     on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
     min_act_frac: float = 0.0,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
     """Uniform splits (the same in every block) that fill the budget: for each weight fraction, the most
     activation exceptions that still fit. Evaluates each on val_subset.
     Returns (best_cfg, best_result, all)."""
+    if weight_fracs is None:
+        weight_fracs = uniform_fill_weight_fracs(budget_frac, min_act_frac)
     trials: list[tuple[QuantConfig, EvalResult]] = []
     for w in weight_fracs:
         if not is_feasible(QuantConfig.uniform(budget_frac, w, min_act_frac)):
