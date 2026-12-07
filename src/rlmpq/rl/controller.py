@@ -55,15 +55,11 @@ _RUN_META_KEYS = (
     "min_act_frac",
     "pace_cap",
     "ppo_overrides",
-    "anchor_radius",
+    "notches",
+    "anchor_radius",  # earlier name of notches, in rows from before the rename
     "exp_id",
+    "best_val_subset_ppl",
 )
-
-
-def _step(row: dict) -> str | None:
-    """Experiment step of a row (`B8.3` from exp_id `B8.3-01`); None for rows from before experiment IDs."""
-    exp_id = row.get("config", {}).get("meta", {}).get("exp_id")
-    return exp_id.split("-")[0] if exp_id else None
 
 
 def _result_from_row(row: dict) -> EvalResult:
@@ -225,10 +221,8 @@ class SearchController:
         cache_path: str | Path | None = None,
         final_out: str | Path | None = None,
         max_retries: int = 2,
-        step: str | None = None,
     ) -> None:
         self.method = method
-        self.step = step
         self.budget_frac = budget_frac
         self.seed = seed
         self.runs_path = Path(runs_path)
@@ -305,24 +299,29 @@ class SearchController:
                 and row.get("method") == self.method
                 and row.get("budget_frac") == self.budget_frac
                 and row.get("seed") == self.seed
-                and _step(row) == self.step
             ):
                 return True
         return False
 
     def assert_can_record_test(self, force_test: bool = False) -> None:
-        """Fail fast before running search or held-out test eval if a final test row already exists."""
+        """Fail fast before running search or held-out test eval if a final test row already exists for this
+        (method, budget, seed) in the run log, the output file, or any other JSONL beside either of them
+        (e.g. every results/*.jsonl), so a new step or output file cannot score test a second time."""
         if force_test:
             return
-        paths = [self.runs_path]
-        if self.final_out is not None and not _same_path(self.final_out, self.runs_path):
-            paths.append(self.final_out)
+        paths = [self.runs_path] + ([self.final_out] if self.final_out is not None else [])
+        for folder in {p.parent for p in paths}:
+            paths += sorted(folder.glob("*.jsonl"))
+        seen: set[Path] = set()
         for path in paths:
+            key = path.resolve()
+            if key in seen or not path.exists():
+                continue
+            seen.add(key)
             if self._has_test_row(path):
                 raise RuntimeError(
                     f"test split already recorded in {path} for "
-                    f"({self.method}, {self.budget_frac}, {self.seed}, step {self.step}); "
-                    "pass force_test=True to override"
+                    f"({self.method}, {self.budget_frac}, {self.seed}); pass force_test=True to override"
                 )
 
     def record_final(

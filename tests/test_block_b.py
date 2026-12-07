@@ -834,11 +834,11 @@ def test_run_search_records_tuning_settings_in_meta(tmp_path: Path):
         runs_path=tmp_path / "runs.jsonl",
         ppo_overrides={"learning_rate": 1e-3, "update_episodes": 4},
         pace_cap=3.0,
-        anchor_radius=2,
+        notches=2,
     )
     meta = out.final_rec.config["meta"]
     assert meta["ppo_overrides"] == {"learning_rate": 1e-3, "update_episodes": 4} and meta["pace_cap"] == 3.0
-    assert meta["anchor_radius"] == 2
+    assert meta["notches"] == 2
 
 
 def test_random_anchored_matches_rl_action_space_and_is_unique():
@@ -856,33 +856,35 @@ def test_random_anchored_matches_rl_action_space_and_is_unique():
     assert [c.key() for c, _ in again] == [c.key() for c, _ in trials]  # seeded
 
 
-def test_anchor_radius_two_widens_actions_keeps_floor_and_pace_binds():
-    env = _anchored_env(anchor_radius=2)
+def test_notches_two_widens_actions_keeps_floor_and_pace_binds():
+    env = _anchored_env(notches=2)
     allowed = {ACTIONS[i] for i in np.flatnonzero(env._mode_mask)}
     ws, acts = {0.0, 0.005, 0.01, 0.02}, {0.005, 0.01, 0.02, 0.04}
     assert allowed == {(w, a) for w in ws for a in acts}  # 16 actions, 0.5% activation floor kept
     env.reset()
     assert not env.action_masks()[ACTIONS.index((0.02, 0.04))]  # 3.4x an even share > 2x pace cap
-    with pytest.raises(ValueError, match="anchor_radius"):
-        _anchored_env(anchor_radius=0)
+    with pytest.raises(ValueError, match="notches"):
+        _anchored_env(notches=0)
 
 
 def test_random_anchored_radius_two_stays_feasible_and_in_space():
     from rlmpq.baselines.search import random_policy_search
 
-    trials = random_policy_search(StubEvaluator(), 0.05, 20, seed=0, anchor_radius=2)[2]
+    trials = random_policy_search(StubEvaluator(), 0.05, 20, seed=0, notches=2)[2]
     ws, acts = {0.0, 0.005, 0.01, 0.02}, {0.005, 0.01, 0.02, 0.04}
     for cfg, _ in trials:
         assert is_feasible(cfg) and all(a.weight_frac in ws and a.act_frac in acts for a in cfg.allocs)
     assert any(a.weight_frac == 0.02 or a.act_frac == 0.04 for cfg, _ in trials for a in cfg.allocs)
 
 
-def test_checkpoint_name_includes_anchor_radius_only_when_widened():
+def test_checkpoint_name_is_the_run_id_or_encodes_notches():
     from rlmpq.rl.train_ppo import _checkpoint_paths
 
     r1 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005)[0].name
-    r2 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005, anchor_radius=2)[0].name
-    assert r1 == "ppo_torch_anchored_b5_ma50_s0.zip" and r2 == "ppo_torch_anchored_b5_ma50_r2_s0.zip"
+    r2 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005, notches=2)[0].name
+    by_id = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, notches=2, exp_id="B8.4-01")[0].name
+    assert r1 == "ppo_torch_anchored_b5_ma50_s0.zip" and r2 == "ppo_torch_anchored_b5_ma50_n2_s0.zip"
+    assert by_id == "ppo_B8.4-01.zip"
 
 
 def test_cached_row_does_not_leak_run_settings_into_another_run():
@@ -893,7 +895,7 @@ def test_cached_row_does_not_leak_run_settings_into_another_run():
         "exception_bytes": 1.0,
         "config": {
             "meta": {
-                "anchor_radius": 2,
+                "notches": 2,
                 "pace_cap": 3.0,
                 "ppo_overrides": {"learning_rate": 1e-3},
                 "dtype": "float16",
@@ -903,17 +905,17 @@ def test_cached_row_does_not_leak_run_settings_into_another_run():
     assert _result_from_row(row).extra == {"dtype": "float16"}
 
 
-def test_anchor_radius_rejected_outside_anchored_methods(tmp_path: Path):
+def test_notches_rejected_outside_anchored_methods(tmp_path: Path):
     import sys
 
     sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
     import run_search
 
-    with pytest.raises(ValueError, match="anchor-radius"):
-        run_search.run_search(StubEvaluator(), "rl_joint", 0.05, anchor_radius=2, runs_path=tmp_path / "r")
+    with pytest.raises(ValueError, match="notches"):
+        run_search.run_search(StubEvaluator(), "rl_joint", 0.05, notches=2, runs_path=tmp_path / "r")
 
 
-def test_exp_id_recorded_validated_and_scopes_the_test_guard(tmp_path: Path):
+def test_exp_id_recorded_and_test_scored_once_across_result_files(tmp_path: Path):
     import sys
 
     sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
@@ -921,11 +923,40 @@ def test_exp_id_recorded_validated_and_scopes_the_test_guard(tmp_path: Path):
 
     with pytest.raises(ValueError, match="experiment ID"):
         run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="tuning-1", runs_path=tmp_path / "r")
-    runs, final = tmp_path / "runs.jsonl", tmp_path / "B8.3.jsonl"
-    kw = dict(runs_path=runs, final_out=final, final_split="test")
-    out = run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="B8.3-01", **kw)
+    runs = tmp_path / "runs.jsonl"
+    out = run_search.run_search(
+        StubEvaluator(),
+        "static",
+        0.05,
+        exp_id="B8.3-01",
+        runs_path=runs,
+        final_out=tmp_path / "B8.3.jsonl",
+        final_split="test",
+    )
     assert out.final_rec.config["meta"]["exp_id"] == "B8.3-01"
-    with pytest.raises(RuntimeError, match="step B8.3"):  # same step: test already scored
-        run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="B8.3-02", **kw)
-    run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="B8.4-01", **kw)  # another step may
+    (tmp_path / "other_runs.jsonl").write_text("")
+    with pytest.raises(
+        RuntimeError, match="test split already recorded"
+    ):  # a new step file cannot re-score test
+        run_search.run_search(
+            StubEvaluator(),
+            "static",
+            0.05,
+            exp_id="B8.4-01",
+            runs_path=tmp_path / "other_runs.jsonl",
+            final_out=tmp_path / "B8.4.jsonl",
+            final_split="test",
+        )
 
+
+def test_search_rows_record_best_val_subset_ppl(tmp_path: Path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_search
+
+    out = run_search.run_search(StubEvaluator(), "random", 0.05, n=8, runs_path=tmp_path / "r.jsonl")
+    trial_ppl = [
+        r["ppl"] for r in load_results(tmp_path / "r.jsonl", allow_stub=True) if r["split"] == "val_subset"
+    ]
+    assert out.final_rec.config["meta"]["best_val_subset_ppl"] == pytest.approx(min(trial_ppl))
