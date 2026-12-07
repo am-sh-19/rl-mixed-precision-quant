@@ -883,3 +883,31 @@ def test_checkpoint_name_includes_anchor_radius_only_when_widened():
     r1 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005)[0].name
     r2 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005, anchor_radius=2)[0].name
     assert r1 == "ppo_torch_anchored_b5_ma50_s0.zip" and r2 == "ppo_torch_anchored_b5_ma50_r2_s0.zip"
+
+
+def test_cached_row_does_not_leak_run_settings_into_another_run():
+    from rlmpq.rl.controller import _result_from_row
+
+    row = {
+        "ppl": 11.0,
+        "exception_bytes": 1.0,
+        "config": {
+            "meta": {
+                "anchor_radius": 2,
+                "pace_cap": 3.0,
+                "ppo_overrides": {"learning_rate": 1e-3},
+                "dtype": "float16",
+            }
+        },
+    }
+    assert _result_from_row(row).extra == {"dtype": "float16"}
+
+
+def test_anchor_radius_rejected_outside_anchored_methods(tmp_path: Path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_search
+
+    with pytest.raises(ValueError, match="anchor-radius"):
+        run_search.run_search(StubEvaluator(), "rl_joint", 0.05, anchor_radius=2, runs_path=tmp_path / "r")

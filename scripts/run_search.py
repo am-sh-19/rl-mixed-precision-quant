@@ -77,6 +77,8 @@ def run_search(
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
         raise ValueError(f"{method} requires min_act_frac=0.0")
+    if anchor_radius != 1 and not method.endswith("anchored"):
+        raise ValueError(f"--anchor-radius applies only to anchored methods, not {method}")
 
     controller = SearchController(
         evaluator=evaluator,
@@ -149,7 +151,7 @@ def run_search(
             meta["n_episodes"] = len(trials)
             if ppo_overrides:
                 meta["ppo_overrides"] = dict(ppo_overrides)
-        if pace_cap is not None:
+        if pace_cap is not None and (is_rl or method == "random_anchored"):
             meta["pace_cap"] = float(pace_cap)
         if method.endswith("anchored"):
             meta["anchor_radius"] = int(anchor_radius)

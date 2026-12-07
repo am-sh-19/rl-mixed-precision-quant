@@ -47,9 +47,21 @@ def _row_signature(row: dict) -> tuple[tuple, str | None]:
     return (None, None, None), None
 
 
+# Settings of the run that wrote a row, not of the evaluation: a cache hit must not copy them to another run.
+_RUN_META_KEYS = (
+    "method",
+    "seed",
+    "n_episodes",
+    "min_act_frac",
+    "pace_cap",
+    "ppo_overrides",
+    "anchor_radius",
+)
+
+
 def _result_from_row(row: dict) -> EvalResult:
     meta = row.get("config", {}).get("meta", {})
-    extra = {k: v for k, v in meta.items() if k not in ("method", "seed", "n_episodes", "min_act_frac")}
+    extra = {k: v for k, v in meta.items() if k not in _RUN_META_KEYS}
     return EvalResult(
         ppl=float(row["ppl"]),
         exception_bytes=float(row["exception_bytes"]),
