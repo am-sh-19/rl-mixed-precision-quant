@@ -80,11 +80,12 @@ Random search uses pace cap 1.5 too, because the pace cap also limits which conf
 
 | Run | What | Seed | run_id | Status |
 |---|---|---|---|---|
-| B9.1-01 | RL, frozen settings | 1 | pending | running |
-| B9.1-02 | RL, frozen settings | 2 | pending | running |
-| B9.1-03 | random search (`random_anchored`), pace cap 1.5 | 0 | pending | running |
-| B9.1-04 | random search (`random_anchored`), pace cap 1.5 | 1 | pending | running |
-| B9.1-05 | random search (`random_anchored`), pace cap 1.5 | 2 | pending | running |
+| B9.1-01 | RL, frozen settings | 1 | `3afcf537` | done |
+| B9.1-02 | RL, frozen settings | 2 | none | lost: Colab session ended at episode 62; rerun as B9.1-06; its partial trial log is kept |
+| B9.1-03 | random search (`random_anchored`), pace cap 1.5 | 0 | `db817968` | done |
+| B9.1-04 | random search (`random_anchored`), pace cap 1.5 | 1 | `50b88070` | done |
+| B9.1-05 | random search (`random_anchored`), pace cap 1.5 | 2 | `d61c3ab8` | done |
+| B9.1-06 | RL, frozen settings (rerun of B9.1-02) | 2 | pending | running |
 
 RL seed 0 is B8.1-04.
 
