@@ -95,15 +95,15 @@ Each run scores one configuration that is already reported on validation, on the
 
 | Run | What | Seed | Source run_id | run_id | Status |
 |---|---|---|---|---|---|
-| B9.2-01 | RL, frozen settings (B8.1-04) | 0 | `a730d399` | pending | planned |
-| B9.2-02 | RL, frozen settings (B9.1-01) | 1 | `3afcf537` | pending | planned |
-| B9.2-03 | RL, frozen settings (B9.1-06) | 2 | `1c977865` | pending | planned |
-| B9.2-04 | random search, pace cap 1.5 (B9.1-03) | 0 | `db817968` | pending | planned |
-| B9.2-05 | random search, pace cap 1.5 (B9.1-04) | 1 | `50b88070` | pending | planned |
-| B9.2-06 | random search, pace cap 1.5 (B9.1-05) | 2 | `d61c3ab8` | pending | planned |
-| B9.2-07 | uniform W4A4, no exceptions (deterministic, 1 evaluation) | 0 | `e21e2183` | pending | planned |
-| B9.2-08 | static saliency allocation, 5% budget (deterministic, 1 evaluation) | 0 | `6f3d7cf5` | pending | planned |
+| B9.2-01 | RL, frozen settings (B8.1-04) | 0 | `a730d399` | `42bdd638` | done |
+| B9.2-02 | RL, frozen settings (B9.1-01) | 1 | `3afcf537` | `2aeb110c` | done |
+| B9.2-03 | RL, frozen settings (B9.1-06) | 2 | `1c977865` | `1e05869e` | done |
+| B9.2-04 | random search, pace cap 1.5 (B9.1-03) | 0 | `db817968` | `d25e346d` | done |
+| B9.2-05 | random search, pace cap 1.5 (B9.1-04) | 1 | `50b88070` | `03f9ca11` | done |
+| B9.2-06 | random search, pace cap 1.5 (B9.1-05) | 2 | `d61c3ab8` | `e82fcd5c` | done |
+| B9.2-07 | uniform W4A4, no exceptions (deterministic, 1 evaluation) | 0 | `e21e2183` | `d3167a8e` | done |
+| B9.2-08 | static saliency allocation, 5% budget (deterministic, 1 evaluation) | 0 | `6f3d7cf5` | `0e502ee6` | done |
 
-All eight are scored in one Colab session, after B9.1-06 is committed: library versions alone move perplexity by about as much as the RL seed-to-seed spread, and the script refuses a row whose software environment differs from the rows already in the step file.
+All eight were scored in one Colab session (Tesla T4, batch size 8, torch 2.14.1, transformers 5.24.1), after B9.1-06 was committed: library versions alone move perplexity by about as much as the RL seed-to-seed spread, and the script refuses a row whose software environment differs from the rows already in the step file.
 
 RL seed 0 (B8.1-04) is the run the frozen settings were chosen from, so its test score is not independent of tuning; seeds 1 and 2 are.
