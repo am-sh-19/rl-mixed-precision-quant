@@ -8,6 +8,7 @@ python scripts/run_search.py --method rl_joint --budget 0.05 --episodes 100 --wr
 from __future__ import annotations
 
 import argparse
+import re
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -22,6 +23,7 @@ from rlmpq.rl.controller import SearchController
 
 SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored", "random_anchored")
 METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
+EXP_ID = re.compile(r"[A-C]\d+\.\d+-\d{2}")  # task.step-run, registered in docs/EXPERIMENTS.md
 
 
 @dataclass
@@ -73,12 +75,15 @@ def run_search(
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
     anchor_radius: int = 1,
+    exp_id: str | None = None,
 ) -> SearchOutcome:
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
         raise ValueError(f"{method} requires min_act_frac=0.0")
     if anchor_radius != 1 and not method.endswith("anchored"):
         raise ValueError(f"--anchor-radius applies only to anchored methods, not {method}")
+    if exp_id is not None and not EXP_ID.fullmatch(exp_id):
+        raise ValueError(f"experiment ID must look like B8.3-01 (task.step-run), got {exp_id!r}")
 
     controller = SearchController(
         evaluator=evaluator,
@@ -88,6 +93,7 @@ def run_search(
         runs_path=runs_path,
         cache_path=cache_path,
         final_out=final_out,
+        step=exp_id.split("-")[0] if exp_id else None,
     )
     if final_split == "test":
         controller.assert_can_record_test(force_test=force_test)
@@ -163,6 +169,9 @@ def run_search(
             if (final_split == "val" or final_out is not None)
             else None
         )
+
+    if exp_id is not None:
+        selected_cfg = replace(selected_cfg, meta={**selected_cfg.meta, "exp_id": exp_id})
 
     val_rec: RunRecord | None = None
     if final_split == "val":
@@ -240,6 +249,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
+    p.add_argument(
+        "--exp-id",
+        default=None,
+        help="run ID in docs/EXPERIMENTS.md, e.g. B8.3-01 (--write-final: results/B8.3.jsonl)",
+    )
     p.add_argument("--notes", default="", help="free-form notes stored on final RunRecord")
     return p
 
@@ -253,7 +267,9 @@ def main(argv: list[str] | None = None) -> None:
         if a.evaluator == "stub":
             p.error("--write-final refuses evaluator='stub' so results/final_*.jsonl stays real-only")
         if final_out is None:
-            final_out = f"results/final_{a.method}.jsonl"
+            final_out = (
+                f"results/{a.exp_id.split('-')[0]}.jsonl" if a.exp_id else f"results/final_{a.method}.jsonl"
+            )
 
     if a.evaluator == "torch":
         preflight_torch(a.method, a.final_split, final_out)
@@ -294,6 +310,7 @@ def main(argv: list[str] | None = None) -> None:
         or None,
         pace_cap=a.pace_cap,
         anchor_radius=a.anchor_radius,
+        exp_id=a.exp_id,
     )
     rec = outcome.final_rec
     print(

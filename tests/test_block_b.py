@@ -911,3 +911,21 @@ def test_anchor_radius_rejected_outside_anchored_methods(tmp_path: Path):
 
     with pytest.raises(ValueError, match="anchor-radius"):
         run_search.run_search(StubEvaluator(), "rl_joint", 0.05, anchor_radius=2, runs_path=tmp_path / "r")
+
+
+def test_exp_id_recorded_validated_and_scopes_the_test_guard(tmp_path: Path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import run_search
+
+    with pytest.raises(ValueError, match="experiment ID"):
+        run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="tuning-1", runs_path=tmp_path / "r")
+    runs, final = tmp_path / "runs.jsonl", tmp_path / "B8.3.jsonl"
+    kw = dict(runs_path=runs, final_out=final, final_split="test")
+    out = run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="B8.3-01", **kw)
+    assert out.final_rec.config["meta"]["exp_id"] == "B8.3-01"
+    with pytest.raises(RuntimeError, match="step B8.3"):  # same step: test already scored
+        run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="B8.3-02", **kw)
+    run_search.run_search(StubEvaluator(), "static", 0.05, exp_id="B8.4-01", **kw)  # another step may
+
