@@ -6,6 +6,46 @@ TinyLlama 1.1B is quantized to 4-bit weights and activations (W4A4): the 154 dec
 
 **Research question:** under a fixed FP16 exception-memory budget, does a joint RL allocation of salient weight channels and activation outliers give lower WikiText-2 perplexity than static-saliency and random allocations?
 
+## Results: RL against matched random search at a 5% budget
+
+The RL policy starts from the best even split of the budget and moves each block's weight and activation exceptions at most one step up or down the grid. Random search draws from exactly the same choices under the same spending cap. Each search evaluates 300 distinct configurations on a quick slice of the validation split (its first 64 windows), keeps the best one, reports it on the full validation split, and scores that same configuration once on the WikiText-2 test split. Static saliency and uniform W4A4 involve no search. Each searched run uses one seed, and each searched method has three runs. All test rows were scored in one Colab session (T4 GPU, batch size 8). What each run changed is in `docs/EXPERIMENTS.md` (steps B8 and B9).
+
+<!-- b9-table:begin (scripts/b9_table.py) -->
+
+| Method | Test perplexity by seed (0 / 1 / 2) | Test mean | Validation mean | FP16 exceptions used (MiB; budget 24.54) | Configurations evaluated per run |
+|---|---|---|---|---|---|
+| RL policy, settings frozen after tuning | 11.086 / 11.099 / 11.069 | 11.085 | 11.249 | 24.29 to 24.54 | 300 |
+| Random search, same choices per block | 11.290 / 11.305 / 11.337 | 11.311 | 11.482 | 23.55 to 24.46 | 300 |
+| Static saliency allocation | 11.785 | 11.785 | 11.979 | 24.38 | 1 (no search) |
+| Uniform W4A4, no exceptions | 196.277 | 196.277 | 205.404 | 0.00 | 1 (no search) |
+| FP16, no quantization (reference) | 10.045 | | 10.221 | | |
+
+- Test mean, random search minus RL: 0.226 (validation: 0.233). Worst RL seed 11.099, best random seed 11.290.
+- RL seeds not used to choose the settings (1, 2): test mean 11.084.
+- Share of the static-to-FP16 test gap closed: RL 40%, random search 27%.
+- Tuning before the settings were frozen (B8): 9 RL runs, 2614 configurations evaluated in total.
+- Best quick-slice perplexity found by each search (the score it selects on): RL 9.729 / 9.730 / 9.734; random search pooled over its 3 runs (900 configurations): 9.875.
+
+Rows (`run_id`; the validation row each test row scores is in its `selected_from`):
+
+- RL policy, settings frozen after tuning: `42bdd638` (B9.2-01), `2aeb110c` (B9.2-02), `1e05869e` (B9.2-03)
+- Random search, same choices per block: `d25e346d` (B9.2-04), `03f9ca11` (B9.2-05), `e82fcd5c` (B9.2-06)
+- Static saliency allocation: `0e502ee6` (B9.2-08)
+- Uniform W4A4, no exceptions: `d3167a8e` (B9.2-07)
+- FP16: `a55147c9` (test), `d9ca6d99` (validation)
+
+<!-- b9-table:end -->
+
+The block above is generated from the committed rows by `scripts/b9_table.py`, and a test fails if it drifts from them.
+
+- **RL beats random search on every seed**, on the test split and the validation split.
+- **The RL seeds not used for tuning reach a comparable test mean.** Seed 0 is the tuning run whose settings won; seeds 1 and 2 were not used to choose them.
+- **RL used additional evaluations during tuning,** which random search did not receive. Pooling all three random-search runs still does not reach the best quick-slice score of any single RL run.
+- **Budget use differs slightly.** Two random-search picks left part of the budget unspent (exceptions column).
+- **Why no greedy search baseline.** Greedy search over measured perplexity needs one full-model evaluation per block per option before it can make a single move. For models above 6B parameters, the scale this project targets, each of those evaluations would be expensive. This project studies settings in which full-model evaluations are scarce.
+
+**Limits.** Quantization is simulated (fake quantization), so there are no deployed memory or latency numbers. The activation exceptions are chosen per token at runtime, which adds a step at inference. TinyLlama 1.1B stands in for larger models because of compute limits. The searched methods use only three seeds.
+
 ## Deadlines
 
 | What | When |
