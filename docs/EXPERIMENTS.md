@@ -62,3 +62,32 @@ The default run itself is `bac11966` in `results/final_rl_anchored.jsonl`. Its r
 | B8.3-02 | 2 notches, pace cap 1.5 | 0 | `1edfc75f` | done |
 
 Trial logs were lost in a scratch-folder cleanup for B8.1-01, B8.1-02, B8.1-03, B8.2-02 and B8.2-03, so those rows have no `best_val_subset_ppl`. The lost runs B8.1-07 and B8.2-04 keep their partial trial logs.
+
+## Frozen settings (decided 2026-12-07)
+
+RL v2 defaults with **pace cap 1.5**: 1 notch, learning rate 5e-4, entropy bonus 0.01, 2 episodes per policy update, 6 epochs per update. This is the setting of B8.1-04 (`a730d399`). These settings do not change again; later steps only add seeds, controls and the test split.
+
+- Chosen from the 9 RL settings in B8 on `best_val_subset_ppl`, where B8.1-04 ranks first among the runs whose trial log survives. It also ranks first on `val`, which was used only as a cross-check.
+- Two notches were not adopted: neither two-notch run beat one notch, and their picks barely used the wider space.
+- Every B8 setting has 1 seed, and the margin is about the size of the seed-to-seed spread. Report the frozen result as "chosen from 9 settings on the quick subset", next to the untuned RL v2 default.
+- Matched evaluation counts: RL runs use `--max-unique-evals 300` (with up to 400 episodes), so RL and random search each evaluate 300 distinct configurations. B8.1-04 already evaluated 300.
+
+## B9: frozen settings, seeds and controls
+
+### B9.1: seeds and matched random search (validation split)
+
+Random search uses pace cap 1.5 too, because the pace cap also limits which configurations random search can draw. The B8.2 random runs used pace cap 2.
+
+| Run | What | Seed | run_id | Status |
+|---|---|---|---|---|
+| B9.1-01 | RL, frozen settings | 1 | pending | running |
+| B9.1-02 | RL, frozen settings | 2 | pending | running |
+| B9.1-03 | random search (`random_anchored`), pace cap 1.5 | 0 | pending | running |
+| B9.1-04 | random search (`random_anchored`), pace cap 1.5 | 1 | pending | running |
+| B9.1-05 | random search (`random_anchored`), pace cap 1.5 | 2 | pending | running |
+
+RL seed 0 is B8.1-04.
+
+### B9.2: test split, once each (planned)
+
+Frozen RL (seeds 0–2) and random search (seeds 0–2), each scored on the test split once, after B9.1 finishes.
