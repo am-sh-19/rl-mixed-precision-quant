@@ -72,6 +72,7 @@ def run_search(
     notes: str = "",
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
+    anchor_radius: int = 1,
 ) -> SearchOutcome:
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
@@ -113,6 +114,7 @@ def run_search(
             min_act_frac=min_act_frac,
             pace_cap=pace_cap,
             on_eval=controller.record_trial,
+            anchor_radius=anchor_radius,
         )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
@@ -127,6 +129,7 @@ def run_search(
             min_act_frac=min_act_frac,
             ppo_overrides=ppo_overrides,
             pace_cap=pace_cap,
+            anchor_radius=anchor_radius,
         )
         # Resumed PPO checkpoints load prior trials without calling on_eval; sync unique keys here.
         controller.unique_keys.update(c.key() for c, _ in trials)
@@ -146,8 +149,10 @@ def run_search(
             meta["n_episodes"] = len(trials)
             if ppo_overrides:
                 meta["ppo_overrides"] = dict(ppo_overrides)
-            if pace_cap is not None:
-                meta["pace_cap"] = float(pace_cap)
+        if pace_cap is not None:
+            meta["pace_cap"] = float(pace_cap)
+        if method.endswith("anchored"):
+            meta["anchor_radius"] = int(anchor_radius)
         selected_cfg = replace(selected_cfg, meta=meta)
     else:
         selected_cfg = cfg
@@ -227,6 +232,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-epochs", type=int, default=None, help="PPO epochs per update (rl_*; default 6)")
     p.add_argument("--update-episodes", type=int, default=None, help="episodes per PPO update (default 2)")
     p.add_argument("--pace-cap", type=float, default=None, help="block spend cap, x even share (anchored: 2)")
+    p.add_argument(
+        "--anchor-radius", type=int, default=1, help="max grid steps each block moves from the uniform split"
+    )
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
@@ -283,6 +291,7 @@ def main(argv: list[str] | None = None) -> None:
         }
         or None,
         pace_cap=a.pace_cap,
+        anchor_radius=a.anchor_radius,
     )
     rec = outcome.final_rec
     print(

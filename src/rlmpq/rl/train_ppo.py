@@ -46,9 +46,11 @@ def _checkpoint_paths(
     budget_frac: float,
     seed: int,
     min_act_frac: float = 0.0,
+    anchor_radius: int = 1,
 ) -> tuple[Path, Path]:
     ma_tag = f"_ma{int(round(min_act_frac * 10000))}" if min_act_frac > 0.0 else ""
-    stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}{ma_tag}_s{seed}"
+    r_tag = f"_r{anchor_radius}" if anchor_radius != 1 else ""
+    stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}{ma_tag}{r_tag}_s{seed}"
     ckpt_dir = Path(checkpoint_dir)
     return ckpt_dir / f"{stem}.zip", ckpt_dir / f"{stem}_state.json"
 
@@ -159,6 +161,7 @@ def train(
     reward_scale: float | None = None,
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
+    anchor_radius: int = 1,
     ppo_cls=None,
     masker_cls=None,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
@@ -181,7 +184,13 @@ def train(
 
     if checkpoint_dir is not None:
         ckpt_zip, ckpt_state = _checkpoint_paths(
-            checkpoint_dir, evaluator.name, mode, budget_frac, seed, min_act_frac=min_act_frac
+            checkpoint_dir,
+            evaluator.name,
+            mode,
+            budget_frac,
+            seed,
+            min_act_frac=min_act_frac,
+            anchor_radius=anchor_radius,
         )
         if ckpt_state.exists():
             episodes_done, unique_keys, best_cfg, best_res, trials = _load_state(ckpt_state)
@@ -232,6 +241,7 @@ def train(
         min_act_frac=min_act_frac,
         reward_scale=effective_reward_scale,
         pace_cap=pace_cap,
+        anchor_radius=anchor_radius,
     )
     masked_env = masker_cls(env, lambda e: e.action_masks())
     remaining_episodes = max(1, episodes - episodes_done)

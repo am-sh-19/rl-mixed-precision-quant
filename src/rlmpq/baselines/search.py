@@ -127,12 +127,21 @@ def random_policy_search(
     min_act_frac: float = 0.005,
     pace_cap: float | None = None,
     on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+    anchor_radius: int = 1,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
     """n unique configs from uniformly random rollouts of `AllocationEnv(mode)`: the same action space,
     masks and pace cap as the RL method, with no learning. Returns (best_cfg, best_result, all)."""
     if n < 1:
         raise ValueError(f"n must be >= 1, got {n}")
-    env = AllocationEnv(ev, budget_frac, mode=mode, ref_ppl=1.0, min_act_frac=min_act_frac, pace_cap=pace_cap)
+    env = AllocationEnv(
+        ev,
+        budget_frac,
+        mode=mode,
+        ref_ppl=1.0,
+        min_act_frac=min_act_frac,
+        pace_cap=pace_cap,
+        anchor_radius=anchor_radius,
+    )
     rng = np.random.default_rng(seed)
     trials: list[tuple[QuantConfig, EvalResult]] = []
     seen: set[str] = set()

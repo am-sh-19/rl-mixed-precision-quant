@@ -834,9 +834,11 @@ def test_run_search_records_tuning_settings_in_meta(tmp_path: Path):
         runs_path=tmp_path / "runs.jsonl",
         ppo_overrides={"learning_rate": 1e-3, "update_episodes": 4},
         pace_cap=3.0,
+        anchor_radius=2,
     )
     meta = out.final_rec.config["meta"]
     assert meta["ppo_overrides"] == {"learning_rate": 1e-3, "update_episodes": 4} and meta["pace_cap"] == 3.0
+    assert meta["anchor_radius"] == 2
 
 
 def test_random_anchored_matches_rl_action_space_and_is_unique():
@@ -852,3 +854,32 @@ def test_random_anchored_matches_rl_action_space_and_is_unique():
         assert is_feasible(cfg) and all(a.weight_frac in ws and a.act_frac in acts for a in cfg.allocs)
     again = random_policy_search(StubEvaluator(), 0.05, 20, seed=1)[2]
     assert [c.key() for c, _ in again] == [c.key() for c, _ in trials]  # seeded
+
+
+def test_anchor_radius_two_widens_actions_keeps_floor_and_pace_binds():
+    env = _anchored_env(anchor_radius=2)
+    allowed = {ACTIONS[i] for i in np.flatnonzero(env._mode_mask)}
+    ws, acts = {0.0, 0.005, 0.01, 0.02}, {0.005, 0.01, 0.02, 0.04}
+    assert allowed == {(w, a) for w in ws for a in acts}  # 16 actions, 0.5% activation floor kept
+    env.reset()
+    assert not env.action_masks()[ACTIONS.index((0.02, 0.04))]  # 3.4x an even share > 2x pace cap
+    with pytest.raises(ValueError, match="anchor_radius"):
+        _anchored_env(anchor_radius=0)
+
+
+def test_random_anchored_radius_two_stays_feasible_and_in_space():
+    from rlmpq.baselines.search import random_policy_search
+
+    trials = random_policy_search(StubEvaluator(), 0.05, 20, seed=0, anchor_radius=2)[2]
+    ws, acts = {0.0, 0.005, 0.01, 0.02}, {0.005, 0.01, 0.02, 0.04}
+    for cfg, _ in trials:
+        assert is_feasible(cfg) and all(a.weight_frac in ws and a.act_frac in acts for a in cfg.allocs)
+    assert any(a.weight_frac == 0.02 or a.act_frac == 0.04 for cfg, _ in trials for a in cfg.allocs)
+
+
+def test_checkpoint_name_includes_anchor_radius_only_when_widened():
+    from rlmpq.rl.train_ppo import _checkpoint_paths
+
+    r1 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005)[0].name
+    r2 = _checkpoint_paths("ck", "torch", "anchored", 0.05, 0, min_act_frac=0.005, anchor_radius=2)[0].name
+    assert r1 == "ppo_torch_anchored_b5_ma50_s0.zip" and r2 == "ppo_torch_anchored_b5_ma50_r2_s0.zip"
