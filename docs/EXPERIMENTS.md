@@ -107,3 +107,12 @@ Each run scores one configuration that is already reported on validation, on the
 All eight were scored in one Colab session (Tesla T4, batch size 8, torch 2.14.1, transformers 5.24.1), after B9.1-06 was committed: library versions alone move perplexity by about as much as the RL seed-to-seed spread, and the script refuses a row whose software environment differs from the rows already in the step file.
 
 RL seed 0 (B8.1-04) is the run the frozen settings were chosen from, so its test score is not independent of tuning; seeds 1 and 2 are.
+
+### B9.3: uniform splits that fill the budget
+
+The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 MiB) leaves part of the 5% budget unspent, while the RL picks use almost all of it. This step compares against uniform splits sized to the same memory as RL. For each weight fraction in 0, 0.25, 0.5, 0.75 and 1%, `uniform_fill` adds the most activation exceptions that still fit (in steps of 0.05%), giving 5 splits of 24.2 to 24.4 MiB. Like the searches, it keeps the best one on the quick subset, reports it on validation, and scores it once on test. It runs in one Colab session pinned to the B9.2 library versions (`transformers` 5.24.1, `datasets` 5.0.1), so its rows are comparable with the B9.2 test rows.
+
+| Run | What | Seed | run_id | Status |
+|---|---|---|---|---|
+| B9.3-01 | `uniform_fill`: 5 budget-filling uniform splits, best on the quick subset, reported on validation | 0 | pending | planned |
+| B9.3-02 | test score of the B9.3-01 pick (`score_test.py`) | 0 | pending | planned |

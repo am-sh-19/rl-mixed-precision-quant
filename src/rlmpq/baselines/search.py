@@ -9,7 +9,7 @@ import numpy as np
 
 from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from ..evaluator import EvalResult, Evaluator, SalienceStats
-from ..memory import budget_bytes, layer_exception_bytes
+from ..memory import budget_bytes, is_feasible, layer_exception_bytes
 from ..rl.env import ACTIONS, AllocationEnv
 
 
@@ -156,5 +156,44 @@ def random_policy_search(
         trials.append((cfg, res))
         if on_eval is not None:
             on_eval(cfg, res)
+    best = min(trials, key=lambda t: t[1].ppl)
+    return best[0], best[1], trials
+
+
+UNIFORM_FILL_WEIGHT_FRACS: tuple[float, ...] = (0.0, 0.0025, 0.005, 0.0075, 0.01)
+
+
+def uniform_fill_act_frac(budget_frac: float, weight_frac: float, step: float = 0.0005) -> float:
+    """Largest activation fraction, a multiple of `step`, that a uniform split with `weight_frac` in every
+    block can add without exceeding the budget. Off the action grid on purpose: it fills the budget."""
+    k = 0
+    while is_feasible(QuantConfig.uniform(budget_frac, weight_frac, round((k + 1) * step, 6))):
+        k += 1
+    return round(k * step, 6)
+
+
+def uniform_fill_search(
+    ev: Evaluator,
+    budget_frac: float,
+    weight_fracs: tuple[float, ...] = UNIFORM_FILL_WEIGHT_FRACS,
+    on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+    min_act_frac: float = 0.0,
+) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
+    """Uniform splits (the same in every block) that fill the budget: for each weight fraction, the most
+    activation exceptions that still fit. Evaluates each on val_subset.
+    Returns (best_cfg, best_result, all)."""
+    trials: list[tuple[QuantConfig, EvalResult]] = []
+    for w in weight_fracs:
+        if not is_feasible(QuantConfig.uniform(budget_frac, w, min_act_frac)):
+            continue
+        a = uniform_fill_act_frac(budget_frac, w)
+        cfg = QuantConfig.uniform(budget_frac, w, a)
+        cfg = QuantConfig(budget_frac, cfg.allocs, meta={"method": "uniform_fill"})
+        res = ev.evaluate(cfg, split="val_subset")
+        trials.append((cfg, res))
+        if on_eval is not None:
+            on_eval(cfg, res)
+    if not trials:
+        raise ValueError(f"no uniform split fits budget {budget_frac}")
     best = min(trials, key=lambda t: t[1].ppl)
     return best[0], best[1], trials

@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from rlmpq.baselines.search import random_policy_search, random_search, static_saliency
+from rlmpq.baselines.search import random_policy_search, random_search, static_saliency, uniform_fill_search
 from rlmpq.config import QuantConfig
 from rlmpq.eval.provenance import fp16_reference, out_path
 from rlmpq.evaluator import Evaluator, get_evaluator
@@ -21,7 +21,15 @@ from rlmpq.results import RunRecord
 from rlmpq.rl import train_ppo
 from rlmpq.rl.controller import SearchController
 
-SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored", "random_anchored")
+SEARCH_METHODS = (
+    "random",
+    "rl_joint",
+    "rl_weight_only",
+    "rl_act_only",
+    "rl_anchored",
+    "random_anchored",
+    "uniform_fill",
+)
 METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
 EXP_ID = re.compile(r"[A-C]\d+\.\d+-\d{2}")  # task.step-run, registered in docs/EXPERIMENTS.md
 
@@ -111,6 +119,10 @@ def run_search(
             seed,
             on_eval=controller.record_trial,
             min_act_frac=min_act_frac,
+        )
+    elif method == "uniform_fill":
+        cfg, _, trials = uniform_fill_search(
+            controller.ev, budget, on_eval=controller.record_trial, min_act_frac=min_act_frac
         )
     elif method == "random_anchored":
         cfg, _, trials = random_policy_search(

@@ -9,7 +9,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rlmpq.baselines.search import random_search, random_valid, static_saliency
+from rlmpq.baselines.search import (
+    UNIFORM_FILL_WEIGHT_FRACS,
+    random_search,
+    random_valid,
+    static_saliency,
+    uniform_fill_act_frac,
+    uniform_fill_search,
+)
 from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from rlmpq.evaluator import EvalResult, SalienceStats, StubEvaluator
 from rlmpq.memory import budget_bytes, exception_bytes, is_feasible
@@ -1075,3 +1082,33 @@ def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monke
     assert not out.exists()
     rec = score_test.score_test(_FakeTorch("Tesla T4", "aaa"), row, "B9.2-02", out)
     assert rec.split == "test"
+
+
+def test_uniform_fill_fills_the_budget_and_picks_on_val_subset(tmp_path: Path):
+    for w in UNIFORM_FILL_WEIGHT_FRACS:
+        a = uniform_fill_act_frac(0.05, w)
+        assert is_feasible(QuantConfig.uniform(0.05, w, a))
+        assert not is_feasible(QuantConfig.uniform(0.05, w, round(a + 0.0005, 6)))  # nothing left to add
+
+    splits: list[str] = []
+
+    class _Counting(StubEvaluator):
+        def evaluate(self, cfg, split="val_subset"):
+            splits.append(split)
+            return super().evaluate(cfg, split=split)
+
+    ev = _Counting()
+    best, res, trials = uniform_fill_search(ev, 0.05)
+    assert len(trials) == len(UNIFORM_FILL_WEIGHT_FRACS) and set(splits) == {"val_subset"}
+    assert all(len({(a.weight_frac, a.act_frac) for a in c.allocs}) == 1 for c, _ in trials)
+    assert res.ppl == min(r.ppl for _, r in trials) and best.meta["method"] == "uniform_fill"
+
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_search
+
+    splits.clear()
+    out = run_search.run_search(ev, "uniform_fill", 0.05, runs_path=tmp_path / "r.jsonl", exp_id="B9.3-01")
+    assert splits.count("val") == 1 and out.n_unique == len(UNIFORM_FILL_WEIGHT_FRACS)
+    assert out.final_rec.method == "uniform_fill" and out.final_rec.config["meta"]["exp_id"] == "B9.3-01"
