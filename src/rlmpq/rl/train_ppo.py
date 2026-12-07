@@ -46,9 +46,17 @@ def _checkpoint_paths(
     budget_frac: float,
     seed: int,
     min_act_frac: float = 0.0,
+    notches: int = 1,
+    exp_id: str | None = None,
 ) -> tuple[Path, Path]:
-    ma_tag = f"_ma{int(round(min_act_frac * 10000))}" if min_act_frac > 0.0 else ""
-    stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}{ma_tag}_s{seed}"
+    """Checkpoint files for one run. With an experiment ID the name is the ID, so runs that differ only in
+    settings the name does not encode (pace cap, PPO settings) never resume each other."""
+    if exp_id is not None:
+        stem = f"ppo_{exp_id}"
+    else:
+        ma_tag = f"_ma{int(round(min_act_frac * 10000))}" if min_act_frac > 0.0 else ""
+        n_tag = f"_n{notches}" if notches != 1 else ""
+        stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}{ma_tag}{n_tag}_s{seed}"
     ckpt_dir = Path(checkpoint_dir)
     return ckpt_dir / f"{stem}.zip", ckpt_dir / f"{stem}_state.json"
 
@@ -159,6 +167,8 @@ def train(
     reward_scale: float | None = None,
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
+    notches: int = 1,
+    exp_id: str | None = None,
     ppo_cls=None,
     masker_cls=None,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
@@ -181,7 +191,14 @@ def train(
 
     if checkpoint_dir is not None:
         ckpt_zip, ckpt_state = _checkpoint_paths(
-            checkpoint_dir, evaluator.name, mode, budget_frac, seed, min_act_frac=min_act_frac
+            checkpoint_dir,
+            evaluator.name,
+            mode,
+            budget_frac,
+            seed,
+            min_act_frac=min_act_frac,
+            notches=notches,
+            exp_id=exp_id,
         )
         if ckpt_state.exists():
             episodes_done, unique_keys, best_cfg, best_res, trials = _load_state(ckpt_state)
@@ -232,6 +249,7 @@ def train(
         min_act_frac=min_act_frac,
         reward_scale=effective_reward_scale,
         pace_cap=pace_cap,
+        notches=notches,
     )
     masked_env = masker_cls(env, lambda e: e.action_masks())
     remaining_episodes = max(1, episodes - episodes_done)

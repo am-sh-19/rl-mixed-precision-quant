@@ -6,7 +6,7 @@ Read by every coding agent on this repo (Claude Code via `CLAUDE.md`, Codex, Cur
 
 RL-guided mixed-precision quantization of TinyLlama 1.1B: W4A4 plus a fixed FP16 exception budget, split across 22 decoder blocks by a PPO policy. MIT 6.5940 final project. Poster PDF due Wed Dec 2 23:59, report Sun Dec 13 23:59. Grading rubric (10 points each): motivation, technical soundness, novelty, evaluation, poster, report, open source.
 
-Read before any change: `README.md`, `docs/WORKSTREAMS.md`, `docs/ARCHITECTURE.md`, and the GitHub issue you are working on.
+Read before any change: `README.md`, `docs/WORKSTREAMS.md`, `docs/ARCHITECTURE.md`, `docs/EXPERIMENTS.md`, and the GitHub issue you are working on.
 
 ## Commands
 
@@ -40,7 +40,8 @@ For each major code block written:
 
 ## Research integrity (hard rules)
 
-- Never type a result by hand into the poster, report or README. Every number traces to a `run_id` in a committed `results/final_*.jsonl`.
+- Never type a result by hand into the poster, report or README. Every number traces to a `run_id` in a committed `results/final_*.jsonl`, or in a step file `results/<step>.jsonl` registered in `docs/EXPERIMENTS.md`.
+- Every experiment step and run gets a numbered ID (`B8.3`, `B8.3-01`) registered in `docs/EXPERIMENTS.md` before it starts. Name files, Colab sessions and notes by ID, not by keyword.
 - Never evaluate on the WikiText-2 **test** split during search or tuning. Test is for final selected configs, once each.
 - Stub evaluator numbers never leave the repo. `make_figures.py` refuses them by default; do not bypass that for anything shared.
 - Every method compared in a table uses the same calibration data, budget, evaluation windows and evaluation count.

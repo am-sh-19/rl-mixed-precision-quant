@@ -47,9 +47,24 @@ def _row_signature(row: dict) -> tuple[tuple, str | None]:
     return (None, None, None), None
 
 
+# Settings of the run that wrote a row, not of the evaluation: a cache hit must not copy them to another run.
+_RUN_META_KEYS = (
+    "method",
+    "seed",
+    "n_episodes",
+    "min_act_frac",
+    "pace_cap",
+    "ppo_overrides",
+    "notches",
+    "anchor_radius",  # earlier name of notches, in rows from before the rename
+    "exp_id",
+    "best_val_subset_ppl",
+)
+
+
 def _result_from_row(row: dict) -> EvalResult:
     meta = row.get("config", {}).get("meta", {})
-    extra = {k: v for k, v in meta.items() if k not in ("method", "seed", "n_episodes", "min_act_frac")}
+    extra = {k: v for k, v in meta.items() if k not in _RUN_META_KEYS}
     return EvalResult(
         ppl=float(row["ppl"]),
         exception_bytes=float(row["exception_bytes"]),
@@ -289,13 +304,20 @@ class SearchController:
         return False
 
     def assert_can_record_test(self, force_test: bool = False) -> None:
-        """Fail fast before running search or held-out test eval if a final test row already exists."""
+        """Fail fast before running search or held-out test eval if a final test row already exists for this
+        (method, budget, seed) in the run log, the output file, or any other JSONL beside either of them
+        (e.g. every results/*.jsonl), so a new step or output file cannot score test a second time."""
         if force_test:
             return
-        paths = [self.runs_path]
-        if self.final_out is not None and not _same_path(self.final_out, self.runs_path):
-            paths.append(self.final_out)
+        paths = [self.runs_path] + ([self.final_out] if self.final_out is not None else [])
+        for folder in {p.parent for p in paths}:
+            paths += sorted(folder.glob("*.jsonl"))
+        seen: set[Path] = set()
         for path in paths:
+            key = path.resolve()
+            if key in seen or not path.exists():
+                continue
+            seen.add(key)
             if self._has_test_row(path):
                 raise RuntimeError(
                     f"test split already recorded in {path} for "

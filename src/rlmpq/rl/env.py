@@ -9,8 +9,8 @@ costliest feasible in-mode action that does not exceed the chosen fractions
 (AMC-style), and `action_masks()` is exposed for MaskablePPO. Reward arrives only
 at the last block.
 
-mode="anchored": each block may only move one grid step down, stay, or move one step up from ANCHOR
-(the best uniform split, 0.5% weights + 1% activations) on each axis, 9 actions; the reward is
+mode="anchored": each block may only move up to `notches` grid steps (default 1, 9 actions) down or
+up from ANCHOR (the best uniform split, 0.5% weights + 1% activations) on each axis; the reward is
 measured against ANCHOR itself, so a positive reward means beating the uniform split. A pace cap
 (default 2x) masks actions costing more than `pace_cap` times this block's even share of the budget
 still left, so early blocks cannot spend what later blocks need.
@@ -33,9 +33,9 @@ _VALID_MODES = ("joint", "weight_only", "act_only", "anchored")
 ANCHOR = LayerAlloc(0.005, 0.01)  # best uniform split on val (run_id 46cde15f)
 
 
-def _neighbours(grid: tuple[float, ...], value: float) -> set[float]:
+def _neighbours(grid: tuple[float, ...], value: float, radius: int = 1) -> set[float]:
     i = grid.index(value)
-    return set(grid[max(i - 1, 0) : i + 2])
+    return set(grid[max(i - radius, 0) : i + radius + 1])
 
 
 def reward_fn(
@@ -65,8 +65,11 @@ class AllocationEnv(gym.Env):
         min_act_frac: float = 0.0,
         reward_scale: float = 1.0,
         pace_cap: float | None = None,
+        notches: int = 1,
     ):
         super().__init__()
+        if notches < 1:
+            raise ValueError(f"notches must be >= 1, got {notches}")
         if mode not in _VALID_MODES:
             raise ValueError(f"mode must be one of {_VALID_MODES}, got {mode!r}")
         if min_act_frac not in ACT_FRAC_GRID:
@@ -102,8 +105,8 @@ class AllocationEnv(gym.Env):
         elif mode == "act_only":
             self._mode_mask = np.array([w == 0.0 for w, _ in ACTIONS], dtype=bool)
         else:
-            ws = _neighbours(WEIGHT_FRAC_GRID, ANCHOR.weight_frac)
-            acts = _neighbours(ACT_FRAC_GRID, ANCHOR.act_frac)
+            ws = _neighbours(WEIGHT_FRAC_GRID, ANCHOR.weight_frac, notches)
+            acts = _neighbours(ACT_FRAC_GRID, ANCHOR.act_frac, notches)
             self._mode_mask = np.array([w in ws and a in acts for w, a in ACTIONS], dtype=bool)
         if self.min_act_frac > 0.0:
             self._mode_mask &= np.array([a >= self.min_act_frac for _, a in ACTIONS], dtype=bool)

@@ -8,6 +8,7 @@ python scripts/run_search.py --method rl_joint --budget 0.05 --episodes 100 --wr
 from __future__ import annotations
 
 import argparse
+import re
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -22,6 +23,7 @@ from rlmpq.rl.controller import SearchController
 
 SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored", "random_anchored")
 METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
+EXP_ID = re.compile(r"[A-C]\d+\.\d+-\d{2}")  # task.step-run, registered in docs/EXPERIMENTS.md
 
 
 @dataclass
@@ -72,10 +74,16 @@ def run_search(
     notes: str = "",
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
+    notches: int = 1,
+    exp_id: str | None = None,
 ) -> SearchOutcome:
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
         raise ValueError(f"{method} requires min_act_frac=0.0")
+    if notches != 1 and not method.endswith("anchored"):
+        raise ValueError(f"--notches applies only to anchored methods, not {method}")
+    if exp_id is not None and not EXP_ID.fullmatch(exp_id):
+        raise ValueError(f"experiment ID must look like B8.3-01 (task.step-run), got {exp_id!r}")
 
     controller = SearchController(
         evaluator=evaluator,
@@ -113,6 +121,7 @@ def run_search(
             min_act_frac=min_act_frac,
             pace_cap=pace_cap,
             on_eval=controller.record_trial,
+            notches=notches,
         )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
@@ -127,6 +136,8 @@ def run_search(
             min_act_frac=min_act_frac,
             ppo_overrides=ppo_overrides,
             pace_cap=pace_cap,
+            notches=notches,
+            exp_id=exp_id,
         )
         # Resumed PPO checkpoints load prior trials without calling on_eval; sync unique keys here.
         controller.unique_keys.update(c.key() for c, _ in trials)
@@ -141,13 +152,20 @@ def run_search(
         # config evaluated once on held-out test.
         effective_top_k = 1 if final_split == "val" else top_k
         selected_cfg, val_res, _ = controller.promote_top_k(trials, split="val", top_k=effective_top_k)
-        meta = {**selected_cfg.meta, "min_act_frac": float(min_act_frac)}
+        # The search's own pick, on val_subset: compare settings across runs on this, never on val.
+        meta = {
+            **selected_cfg.meta,
+            "min_act_frac": float(min_act_frac),
+            "best_val_subset_ppl": float(min(r.ppl for _, r in trials)),
+        }
         if is_rl:
             meta["n_episodes"] = len(trials)
             if ppo_overrides:
                 meta["ppo_overrides"] = dict(ppo_overrides)
-            if pace_cap is not None:
-                meta["pace_cap"] = float(pace_cap)
+        if pace_cap is not None and (is_rl or method == "random_anchored"):
+            meta["pace_cap"] = float(pace_cap)
+        if method.endswith("anchored"):
+            meta["notches"] = int(notches)
         selected_cfg = replace(selected_cfg, meta=meta)
     else:
         selected_cfg = cfg
@@ -156,6 +174,9 @@ def run_search(
             if (final_split == "val" or final_out is not None)
             else None
         )
+
+    if exp_id is not None:
+        selected_cfg = replace(selected_cfg, meta={**selected_cfg.meta, "exp_id": exp_id})
 
     val_rec: RunRecord | None = None
     if final_split == "val":
@@ -227,9 +248,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-epochs", type=int, default=None, help="PPO epochs per update (rl_*; default 6)")
     p.add_argument("--update-episodes", type=int, default=None, help="episodes per PPO update (default 2)")
     p.add_argument("--pace-cap", type=float, default=None, help="block spend cap, x even share (anchored: 2)")
+    p.add_argument(
+        "--notches", type=int, default=1, help="max grid steps each block moves from the uniform split"
+    )
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
+    p.add_argument(
+        "--exp-id",
+        default=None,
+        help="run ID in docs/EXPERIMENTS.md, e.g. B8.3-01 (--write-final: results/B8.3.jsonl)",
+    )
     p.add_argument("--notes", default="", help="free-form notes stored on final RunRecord")
     return p
 
@@ -243,7 +272,9 @@ def main(argv: list[str] | None = None) -> None:
         if a.evaluator == "stub":
             p.error("--write-final refuses evaluator='stub' so results/final_*.jsonl stays real-only")
         if final_out is None:
-            final_out = f"results/final_{a.method}.jsonl"
+            final_out = (
+                f"results/{a.exp_id.split('-')[0]}.jsonl" if a.exp_id else f"results/final_{a.method}.jsonl"
+            )
 
     if a.evaluator == "torch":
         preflight_torch(a.method, a.final_split, final_out)
@@ -283,6 +314,8 @@ def main(argv: list[str] | None = None) -> None:
         }
         or None,
         pace_cap=a.pace_cap,
+        notches=a.notches,
+        exp_id=a.exp_id,
     )
     rec = outcome.final_rec
     print(
