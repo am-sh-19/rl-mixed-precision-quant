@@ -85,7 +85,7 @@ Random search uses pace cap 1.5 too, because the pace cap also limits which conf
 | B9.1-03 | random search (`random_anchored`), pace cap 1.5 | 0 | `db817968` | done |
 | B9.1-04 | random search (`random_anchored`), pace cap 1.5 | 1 | `50b88070` | done |
 | B9.1-05 | random search (`random_anchored`), pace cap 1.5 | 2 | `d61c3ab8` | done |
-| B9.1-06 | RL, frozen settings (rerun of B9.1-02) | 2 | pending | running |
+| B9.1-06 | RL, frozen settings (rerun of B9.1-02) | 2 | `1c977865` | done |
 
 RL seed 0 is B8.1-04.
 
@@ -97,7 +97,7 @@ Each run scores one configuration that is already reported on validation, on the
 |---|---|---|---|---|---|
 | B9.2-01 | RL, frozen settings (B8.1-04) | 0 | `a730d399` | pending | planned |
 | B9.2-02 | RL, frozen settings (B9.1-01) | 1 | `3afcf537` | pending | planned |
-| B9.2-03 | RL, frozen settings (B9.1-06) | 2 | B9.1-06 | pending | waits for B9.1-06 |
+| B9.2-03 | RL, frozen settings (B9.1-06) | 2 | `1c977865` | pending | planned |
 | B9.2-04 | random search, pace cap 1.5 (B9.1-03) | 0 | `db817968` | pending | planned |
 | B9.2-05 | random search, pace cap 1.5 (B9.1-04) | 1 | `50b88070` | pending | planned |
 | B9.2-06 | random search, pace cap 1.5 (B9.1-05) | 2 | `d61c3ab8` | pending | planned |
