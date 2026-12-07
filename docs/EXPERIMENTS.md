@@ -55,4 +55,4 @@ The default run itself is `bac11966` in `results/final_rl_anchored.jsonl`. Its r
 | Run | Change from defaults | Seed | run_id | Status |
 |---|---|---|---|---|
 | B8.3-01 | step limit 2 | 0 | `23958343` | done |
-| B8.3-02 | step limit 2, pace cap 1.5 | 0 | pending | queued on Colab |
+| B8.3-02 | step limit 2, pace cap 1.5 | 0 | `1edfc75f` | done |
