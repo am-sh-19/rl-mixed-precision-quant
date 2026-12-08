@@ -201,7 +201,7 @@ All scores are perplexity (lower is better), from `results/B9.2.jsonl`, `B9.3.js
 - **The uniform pick is not a lucky draw.** It beats its two nearest uniform neighbours by 0.21% and 0.20%, both intervals excluding zero. Those neighbours are within noise of every RL v3 and random pick.
 - **Reading.** Five of the six picks looked better than the uniform split on the 64 quick-subset windows (RL v3 seed 1 never found one that did); all six were worse on the held-out windows, four of them with intervals excluding zero. On 64 windows the differences between these configurations are about the size of the measurement noise, so the best of 300 is largely selected on noise. RL v3 picks were not reliably worse than random ones: random seed 0 beat every RL v3 seed, and the other pairs were within noise. B10 cannot separate a too-noisy reward from the possibility that no meaningfully better per-block allocation exists in this grid at 5%; the PPO settings were also not re-tuned for this action space.
 
-## B12: RL v4, a dense reward from block output error (B12.1 done: fails its rule; B12.2 not run)
+## B12: block-error proxy (B12.1 done: fails its rule, B12.2 not run; B12.3 and B12.4 registered)
 
 B11 is the Qwen2.5-7B transfer study (PR #37), so this proposal is B12.
 
@@ -239,3 +239,18 @@ The nine B10.4 configurations are too close together to test a ranking: their he
 Run three RL seeds and three random-search seeds in the B10 action space with the new reward, plus the exact knapsack solution (separable variant) or greedy and beam search (propagated variant) on the same proxy. Each run proposes its top 5 configurations by the proxy; the one with the lowest perplexity on validation windows 64 to 191 (a selection slice, fixed now) is reported and scored once on test. B12's paired intervals use only windows 192 to 584, which no method selects on. B10's decision rule carries over, against the same uniform split (U = B9.3-03), and "RL helps" also requires beating the non-RL optimisers of the same proxy. The runs and their IDs are registered here before they start.
 
 **Team decision needed.** The block-error measurement adds to what the evaluator returns, a change to the `evaluator.py` contract, and the reward changes `rl/env.py`. Both need a `decision` issue before B12.1 runs.
+
+### B12.3: confirm the separable proxy on fresh near-optimal configurations
+
+Registered after the exploratory B12.1 finding, before any of these configurations is rescored. Only the separable variant is tested.
+
+- **Configurations.** 20 drawn uniformly (seed 0) from the last 100 quick-subset trials of each B10.2 run (late-stage RL v3), one per configuration, leaving out any already rescored (`b12_rank_check.sample_late_rl`). They are near the optimum because of when RL produced them, not because of their scores, so the quick subset's range is not cut down by the draw. Sources: d71838e6, af178cb0, e66b5629, b270ec3d, fcfb26a8, 47d3bb40, b8238fc1, a548461c, e561313e, 109cac8a, b522a242, 1f6489bc, c10a3b3d, c76b58d0, 5cbcb79b, d3868e08, 129d3ff3, 51377d8b, d462ba63, 83340cc4.
+- **Rule.** The separable proxy passes if, on these 20, its rank correlation with perplexity on the held-out validation windows (64 to 584) is at least 0.6 and higher than the quick subset's (`b12_rank_check.py --windows B12.3 --proxy B12.3_proxy.jsonl --variants separable`). If it fails, B12 stops here.
+- **Runs.** B12.3-01 to B12.3-20: per-window rescoring of the sources, in order (`window_rescore.py`, validation only). B12.3-21: separable and propagated proxies for the 20 (`block_error.py`; only separable is judged). B12.3-22: the rank check. Same environment as B9.2. Status: planned.
+
+### B12.4: the exact allocation under the separable proxy (only if B12.3 passes)
+
+No RL and no search over perplexity. For each of RL v3's nine per-block choices, the configuration with that choice in every block gives every block's separable error for it: a 22 x 9 table from nine proxy passes. The table is solved exactly under the 5% budget as a multiple-choice knapsack (`baselines/proxy_knapsack.py`, `scripts/b12_knapsack.py`), giving one deterministic configuration, evaluated on perplexity only for reporting: once on validation and once on test. No validation window was used to choose it, so all 521 held-out windows are clean for its interval.
+
+- **Decision rule, fixed now.** U and δ as in B10 (U = B9.3-03 test, δ = RL v2 test spread). The proxy allocation beats the uniform split if its test perplexity is below U − δ and its paired 95% interval against the uniform split on the held-out validation windows lies below zero. The uniform split wins if the test perplexity is at or above U. Anything else is a tie. It is also reported against RL v3 (B10.3), which used 21 + 300 perplexity evaluations to this method's 1.
+- **Runs.** B12.4-01: table, exact solution and its validation row (`results/B12.4.jsonl`, table in `results/B12.4_table.json`), in the B12.3 session after the rank check passes. B12.4-02: per-window rescoring of the B12.4-01 pick (`window_rescore.py`). B12.4-03: its test score, once (`score_test.py`), after B12.4-01 is committed. Status: planned.

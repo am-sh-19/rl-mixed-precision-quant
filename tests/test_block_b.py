@@ -1408,3 +1408,49 @@ def test_b12_rank_check_rule():
     ]
     v = verdict(rows)
     assert v["propagated"]["passes"] and not v["separable"]["passes"]
+
+
+def test_solve_knapsack_matches_brute_force():
+    pytest.importorskip("scipy")
+    import itertools
+
+    from rlmpq.baselines.proxy_knapsack import solve_knapsack
+
+    rng = np.random.default_rng(3)
+    err = rng.uniform(0.0, 1.0, size=(4, 3))
+    costs = np.array([1.0, 2.0, 4.0])
+    for budget in (4.0, 7.0, 10.0, 16.0):
+        best = min(
+            (c for c in itertools.product(range(3), repeat=4) if costs[list(c)].sum() <= budget),
+            key=lambda c: sum(err[l, k] for l, k in enumerate(c)),
+        )
+        got = solve_knapsack(err, costs, budget)
+        assert costs[got].sum() <= budget
+        assert sum(err[l, k] for l, k in enumerate(got)) == pytest.approx(
+            sum(err[l, k] for l, k in enumerate(best))
+        )
+    with pytest.raises(ValueError, match="fits the budget"):
+        solve_knapsack(err, costs, 3.0)
+
+
+def test_knapsack_config_is_feasible_and_uses_fine_choices():
+    pytest.importorskip("scipy")
+    _scripts_on_path()
+    from b12_knapsack import knapsack_config
+    from rlmpq.rl.env import FINE_ACTIONS
+
+    rng = np.random.default_rng(0)
+    err = rng.uniform(0.0, 0.01, size=(TINYLLAMA.n_layers, len(FINE_ACTIONS)))
+    err[:, -1] = 0.0  # the costliest choice is free of error: the budget, not the error, must bind
+    cfg, pick = knapsack_config(err)
+    assert is_feasible(cfg)
+    assert {(a.weight_frac, a.act_frac) for a in cfg.allocs} <= set(FINE_ACTIONS)
+    assert [FINE_ACTIONS[k] for k in pick] == [(a.weight_frac, a.act_frac) for a in cfg.allocs]
+
+
+def test_b12_sample_is_fixed_and_fresh():
+    _scripts_on_path()
+    from b12_rank_check import sample_late_rl
+
+    ids = sample_late_rl()
+    assert len(ids) == len(set(ids)) == 20 and ids == sample_late_rl()
