@@ -201,7 +201,7 @@ All scores are perplexity (lower is better), from `results/B9.2.jsonl`, `B9.3.js
 - **The uniform pick is not a lucky draw.** It beats its two nearest uniform neighbours by 0.21% and 0.20%, both intervals excluding zero. Those neighbours are within noise of every RL v3 and random pick.
 - **Reading.** Five of the six picks looked better than the uniform split on the 64 quick-subset windows (RL v3 seed 1 never found one that did); all six were worse on the held-out windows, four of them with intervals excluding zero. On 64 windows the differences between these configurations are about the size of the measurement noise, so the best of 300 is largely selected on noise. RL v3 picks were not reliably worse than random ones: random seed 0 beat every RL v3 seed, and the other pairs were within noise. B10 cannot separate a too-noisy reward from the possibility that no meaningfully better per-block allocation exists in this grid at 5%; the PPO settings were also not re-tuned for this action space.
 
-## B12: RL v4, a dense reward from block output error (B12.1 running; B12.2 proposed)
+## B12: RL v4, a dense reward from block output error (B12.1 done: fails its rule; B12.2 not run)
 
 B11 is the Qwen2.5-7B transfer study (PR #37), so this proposal is B12.
 
@@ -223,12 +223,16 @@ The nine B10.4 configurations are too close together to test a ranking: their he
 
 | Run | What | Sources (run_id) | Status |
 |---|---|---|---|
-| B12.1-01 to B12.1-18 | per-window rescoring of the other 18 B9.3-02 uniform splits, weights 0% to 1% (all but 0.1%, 0.15%, 0.2%) | dd9f2165, 1905171f, 1afe9ef9, 98d146fa, f002795f, ddf029a8, 84d8f58d, b227db3e, 7d6f44eb, 7d9412cf, 65e45b26, 497b6c59, 283cec08, fd543aa7, 54ce06f2, fb6a4827, 4db1380f, 3670503a | planned |
-| B12.1-19 to B12.1-21 | per-window rescoring of the RL v2 picks (B9.1-01, B9.1-03, B9.1-06) | a730d399, 3afcf537, 1c977865 | planned |
-| B12.1-22 to B12.1-24 | per-window rescoring of the B9 random-search picks | db817968, 50b88070, d61c3ab8 | planned |
-| B12.1-25 | per-window rescoring of the static allocation | 6f3d7cf5 | planned |
-| B12.1-26 | both proxy variants for all 34 configurations (`results/B12.1_proxy.jsonl`) | the 25 above and B10.4's nine sources | planned |
-| B12.1-27 | rank check (CPU, from committed rows) | B10.4, B12.1, B12.1_proxy | planned |
+| B12.1-01 to B12.1-18 | per-window rescoring of the other 18 B9.3-02 uniform splits, weights 0% to 1% (all but 0.1%, 0.15%, 0.2%) | dd9f2165, 1905171f, 1afe9ef9, 98d146fa, f002795f, ddf029a8, 84d8f58d, b227db3e, 7d6f44eb, 7d9412cf, 65e45b26, 497b6c59, 283cec08, fd543aa7, 54ce06f2, fb6a4827, 4db1380f, 3670503a | done |
+| B12.1-19 to B12.1-21 | per-window rescoring of the RL v2 picks (B9.1-01, B9.1-03, B9.1-06) | a730d399, 3afcf537, 1c977865 | done |
+| B12.1-22 to B12.1-24 | per-window rescoring of the B9 random-search picks | db817968, 50b88070, d61c3ab8 | done |
+| B12.1-25 | per-window rescoring of the static allocation | 6f3d7cf5 | done |
+| B12.1-26 | both proxy variants for all 34 configurations (`results/B12.1_proxy.jsonl`) | the 25 above and B10.4's nine sources | done |
+| B12.1-27 | rank check (CPU, from committed rows) | B10.4, B12.1, B12.1_proxy | done |
+
+**Outcome (registered rule): both variants fail.** Over the 34 configurations, rank correlation with held-out perplexity is +0.950 (propagated) and +0.965 (separable), against +0.971 for the quick subset itself (`scripts/b12_rank_check.py` on `results/B12.1.jsonl`, `results/B10.4.jsonl` and `results/B12.1_proxy.jsonl`). Both clear 0.6 but neither beats the quick subset, so B12.2 does not run. On configurations that differ substantially, the 64-window reward already ranks well; it is not the bottleneck there. All 25 rescorings reproduced their source scores, including the three whose source rows came from other library versions (relative difference below 2e-7).
+
+**Exploratory, not registered (found after the rule was applied):** on the nine close B10.4 configurations alone, the separable variant's rank correlation with held-out perplexity is +0.95, against −0.07 for the quick subset and −0.15 for the propagated variant. Nine configurations is weak evidence and this comparison was not fixed in advance, so it is a lead for a new registered step, not a result. If it held, the separable proxy depends only on each block's own choice, so the best allocation under it is found exactly by dynamic programming over a 22 × 9 table, with no RL.
 
 ### B12.2: search with the passing reward (only if B12.1 passes)
 

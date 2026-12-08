@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> None:
     if meta["ids_sha256"] != ev.calibration_sha:
         raise SystemExit("rebuilt calibration windows do not match the committed draw")
     ids = ids[:N_PROXY_SEQS]
-    done = {r["selected_from"] for r in load_results(out)} if out.exists() else set()
+    done = {r["selected_from"] for r in load_results(out, allow_stub=True)} if out.exists() else set()
     for row in rows:
         if row["run_id"] in done:
             continue

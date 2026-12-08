@@ -51,7 +51,7 @@ def table(results: str | Path = "results") -> list[dict]:
             if "window_nll" in r:
                 win.setdefault(r["config"]["meta"]["selected_from"], r)
     out = []
-    for p in load_results(res / "B12.1_proxy.jsonl"):
+    for p in load_results(res / "B12.1_proxy.jsonl", allow_stub=True):  # proxy rows are not RunRecords
         w = win.get(p["selected_from"])
         if w is None:
             raise SystemExit(f"no per-window row for {p['selected_from']}")
