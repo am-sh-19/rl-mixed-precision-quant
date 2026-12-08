@@ -139,6 +139,7 @@ The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 M
 - A pick identical to the anchor counts as "no improvement found".
 - "Learning helps" additionally requires every RL v3 test perplexity to be below every random-control test perplexity (B10.3-04 to B10.3-06). Otherwise the finding is "search near the uniform split helps", not "RL helps".
 - The validation split includes the 64 windows used for picking, so validation numbers are reported but test decides.
+- **Added 2026-12-08, before any B10 test score** (the B10.1-01 and B10.1-02 validation rows had been seen): a test-based win for either side stands only if B10.4's paired 95% interval for that gap, on the validation windows outside the quick subset, excludes zero in the same direction for every seed the win counts (three RL v3 seeds against the uniform split for a win either way; all nine RL v3 and random pairs for "learning helps"). Otherwise it is a tie. Why: the uniform split's score has no seed spread, but it carries window noise and was itself picked from 21 candidates on the quick subset, which δ does not cover.
 
 ### B10.1: 300 evaluations each (validation split)
 
@@ -168,3 +169,17 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 | Run | Source | run_id | Status |
 |---|---|---|---|
 | B10.3-01 to B10.3-06 | B10.1-01 to B10.1-06 | pending | planned |
+
+### B10.4: per-window validation losses and paired intervals
+
+**Why.** δ only measures RL's seed spread. The uniform split is deterministic, but its score depends on which text windows are scored, and it was picked as the best of 21 on the quick subset. Every configuration is scored on the same windows, so each gap can be measured window by window and given an interval.
+
+**How.** `scripts/window_rescore.py` rescores a committed configuration on the full validation split and keeps each window's summed loss (`window_nll`); a source that is a validation row must reproduce its perplexity. Test is not evaluated. `scripts/window_intervals.py` resamples the 521 windows outside the quick subset in blocks of 10 consecutive windows (10,000 resamples, seed 0) and reports each gap as a relative perplexity change with a 95% percentile interval. Same session and environment as B10.3 (`--match-env results/B9.2.jsonl`). Nine evaluations; the uniform neighbours show how much of the uniform pick's lead over its own sweep is window noise.
+
+| Run | Source | Source run_id | run_id | Status |
+|---|---|---|---|---|
+| B10.4-01 | uniform split pick, 0.1% weights + 1.95% activations (B9.3-02) | a2e85e4a | pending | planned |
+| B10.4-02 | uniform split 0.2% + 1.8% (B9.3-02 trial, 2nd on the quick subset) | f706bcef | pending | planned |
+| B10.4-03 | uniform split 0.15% + 1.85% (B9.3-02 trial, 3rd on the quick subset) | 8729b7a0 | pending | planned |
+| B10.4-04 to B10.4-06 | RL v3 picks B10.1-01 to B10.1-03 | 84d445b5, 49c7fb35, pending | pending | planned |
+| B10.4-07 to B10.4-09 | random-control picks B10.1-04 to B10.1-06 | pending | pending | planned |

@@ -1191,3 +1191,121 @@ def test_fine_methods_run_through_run_search(tmp_path: Path):
         assert all(a["weight_frac"] in FINE_WEIGHT_FRACS and a["act_frac"] in FINE_ACT_FRACS for a in allocs)
     with pytest.raises(ValueError, match="notches"):
         run_search.run_search(StubEvaluator(), "rl_anchored_fine", 0.05, notches=2, **kw)
+
+
+def _scripts_on_path():
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+
+
+def test_paired_gap_is_exact_for_identical_and_shifted_losses():
+    _scripts_on_path()
+    from window_intervals import as_ratio, paired_gap
+
+    rng = np.random.default_rng(1)
+    a = rng.normal(1500.0, 50.0, size=521)
+    assert paired_gap(a, a) == (0.0, 0.0, 0.0)
+    mean, lo, hi = paired_gap(a + 2.0, a)  # every window 2 nats worse: no spread to resample
+    assert mean == pytest.approx(2.0) and lo == pytest.approx(2.0) and hi == pytest.approx(2.0)
+    assert as_ratio(511.0 * math.log(1.01), 511) == pytest.approx(0.01)
+    with pytest.raises(ValueError, match="paired"):
+        paired_gap(a, a[:-1])
+
+
+def test_paired_gap_interval_covers_noisy_gap_and_is_reproducible():
+    _scripts_on_path()
+    from window_intervals import paired_gap
+
+    rng = np.random.default_rng(2)
+    b = rng.normal(1500.0, 50.0, size=521)
+    a = b + rng.normal(0.5, 5.0, size=521)
+    mean, lo, hi = paired_gap(a, b)
+    assert lo < mean < hi and lo > 0.0  # a real 0.5-nat gap against 5-nat window noise on 521 windows
+    assert paired_gap(a, b) == (mean, lo, hi)
+    noise = rng.normal(0.0, 5.0, size=521)
+    _, lo0, hi0 = paired_gap(b + noise - noise.mean(), b)  # no gap at all: the interval straddles zero
+    assert lo0 < 0.0 < hi0
+
+
+def _fake_torch_ev(ppl, n_windows=6):
+    from types import SimpleNamespace
+
+    from rlmpq.eval.perplexity import PplResult
+
+    window_nll = (511 * math.log(ppl),) * n_windows  # adds up to ppl, as wikitext2_eval's do
+    res = PplResult(ppl, n_windows, n_windows * 511, "sha", window_nll)
+    ev = SimpleNamespace(
+        name="torch",
+        tok=None,
+        batch_size=8,
+        calibration_sha="calib",
+        env={"gpu": "Tesla T4", "torch": "t", "transformers": "tr", "datasets": "d", "python": "p"},
+        build=lambda cfg: None,
+    )
+    return ev, res
+
+
+def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path, monkeypatch):
+    _scripts_on_path()
+    import rlmpq.eval.perplexity as perplexity
+    import window_rescore
+
+    cfg = QuantConfig.uniform(0.05, 0.001, 0.0195)
+    src = {
+        "run_id": "abc12345",
+        "method": "uniform_fill",
+        "evaluator": "torch",
+        "budget_frac": 0.05,
+        "seed": 0,
+        "split": "val",
+        "ppl": 11.0,
+        "config": QuantConfig(0.05, cfg.allocs, meta={"exp_id": "B9.3-02"}).to_dict(),
+    }
+    (tmp_path / "B9.3.jsonl").write_text(json.dumps(src) + "\n")
+    assert window_rescore.find_row("abc12345", tmp_path, committed_only=False)["ppl"] == 11.0
+    with pytest.raises(ValueError, match="found 0"):
+        window_rescore.find_row("nope", tmp_path, committed_only=False)
+
+    monkeypatch.setattr(window_rescore, "fp16_reference", lambda split: None)
+    ev, res = _fake_torch_ev(11.0)
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a: res)
+    out = tmp_path / "B10.4.jsonl"
+    row = window_rescore.rescore(ev, src, "B10.4-01", out)
+    assert row["split"] == "val" and row["window_nll"] == list(res.window_nll)
+    meta = row["config"]["meta"]
+    assert meta["exp_id"] == "B10.4-01" and meta["selected_from"] == "abc12345"
+    assert meta["source_ppl_rel_diff"] == 0.0
+    assert QuantConfig.from_dict(row["config"]).key() == cfg.key()
+    assert load_results(out)[0]["window_nll"] == row["window_nll"]
+
+    _, off = _fake_torch_ev(11.01)
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a: off)
+    with pytest.raises(SystemExit, match="does not reproduce"):
+        window_rescore.rescore(ev, src, "B10.4-02", out)
+    with pytest.raises(ValueError, match="experiment ID"):
+        window_rescore.rescore(ev, src, "B10.4", out)
+
+
+def test_wikitext2_eval_window_losses_add_up_to_its_perplexity(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    import rlmpq.eval.perplexity as perplexity
+
+    class Tiny(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(0)
+            self.emb = torch.nn.Embedding(50, 50)
+
+        def forward(self, x):
+            return SimpleNamespace(logits=self.emb(x))
+
+    ids = list(np.random.default_rng(0).integers(0, 50, size=16 * 5 + 3))
+    monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids)
+    res = perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2)
+    assert res.n_windows == len(res.window_nll) == 5
+    assert math.exp(sum(res.window_nll) / res.n_tokens) == pytest.approx(res.ppl, rel=1e-6)
