@@ -5,8 +5,8 @@ python scripts/window_rescore.py --run-id a2e85e4a --exp-id B10.4-01 --match-env
 The source is any committed row with this run_id: a final validation row (a method's pick) or a trial row
 of a search (`*.trials.jsonl`, e.g. a uniform split that was not picked). The configuration is taken from
 the row as is. Validation only: test is never evaluated here. When the source is itself a validation row,
-the rescored perplexity must reproduce it (relative difference recorded; above 1e-6 the run stops), which
-shows the environment and code still match.
+the rescored perplexity must reproduce it (relative difference recorded; above 1e-6 the run stops) when the
+source was scored in the same environment; otherwise the difference is only recorded.
 The row, with `window_nll`, goes to results/<step>.jsonl; window_intervals.py compares such rows.
 """
 
@@ -19,7 +19,13 @@ from dataclasses import asdict
 from pathlib import Path
 
 from rlmpq.config import QuantConfig
-from rlmpq.eval.provenance import assert_env_matches, assert_same_tokens, eval_meta, fp16_reference
+from rlmpq.eval.provenance import (
+    assert_env_matches,
+    assert_same_tokens,
+    eval_meta,
+    evaluator_env,
+    fp16_reference,
+)
 from rlmpq.evaluator import get_evaluator
 from rlmpq.memory import exception_bytes
 from rlmpq.results import RunRecord, load_results
@@ -91,7 +97,10 @@ def rescore(ev, row: dict, exp_id: str, out: str | Path, match_env: str | Path |
     else:
         raise ValueError(f"{row['run_id']}: source split {row.get('split')!r} is not val or val_subset")
     meta["source_ppl_rel_diff"] = abs(again / row["ppl"] - 1.0)
-    if not math.isclose(again, row["ppl"], rel_tol=1e-6):
+    # A source scored with other library versions cannot reproduce exactly: record how far it moved instead.
+    same_env = all(src.get(k) == v for k, v in evaluator_env(ev).items())
+    meta["source_env_matches"] = same_env
+    if same_env and not math.isclose(again, row["ppl"], rel_tol=1e-6):
         raise SystemExit(f"{row['run_id']}: {row['split']} ppl {again!r} does not reproduce {row['ppl']!r}")
 
     cfg.meta |= {"calibration_ids_sha256": ev.calibration_sha, **eval_meta(res, ev.batch_size, ev.env)}

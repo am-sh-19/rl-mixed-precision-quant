@@ -201,7 +201,7 @@ All scores are perplexity (lower is better), from `results/B9.2.jsonl`, `B9.3.js
 - **The uniform pick is not a lucky draw.** It beats its two nearest uniform neighbours by 0.21% and 0.20%, both intervals excluding zero. Those neighbours are within noise of every RL v3 and random pick.
 - **Reading.** Five of the six picks looked better than the uniform split on the 64 quick-subset windows (RL v3 seed 1 never found one that did); all six were worse on the held-out windows, four of them with intervals excluding zero. On 64 windows the differences between these configurations are about the size of the measurement noise, so the best of 300 is largely selected on noise. RL v3 picks were not reliably worse than random ones: random seed 0 beat every RL v3 seed, and the other pairs were within noise. B10 cannot separate a too-noisy reward from the possibility that no meaningfully better per-block allocation exists in this grid at 5%; the PPO settings were also not re-tuned for this action space.
 
-## B12 (proposed, not started): RL v4, a dense reward from block output error
+## B12: RL v4, a dense reward from block output error (B12.1 running; B12.2 proposed)
 
 B11 is the Qwen2.5-7B transfer study (PR #37), so this proposal is B12.
 
@@ -215,9 +215,20 @@ Both proxy objectives can be optimised without RL: the separable one exactly by 
 
 ### B12.1: does the proxy rank configurations? (no RL; go/no-go)
 
-The nine B10.4 configurations are too close together to test a ranking: their held-out scores span 0.3%, about the noise. So the check uses a set with real spread, all rescored with `window_rescore.py` on full validation (B10.4's nine are reused): the 21 B9.3-02 uniform splits, the six B9.2 search picks (RL v2 and random), and the static allocation. That is about 28 new full-validation evaluations, roughly 1.5 hours on a T4, and no test. The proxy (both variants) is computed for all of them.
+The nine B10.4 configurations are too close together to test a ranking: their held-out scores span 0.3%, about the noise. So the check uses 34 configurations with real spread, each with per-window validation losses: B10.4's nine, plus 25 rescored with `window_rescore.py` on full validation (no test). Sources scored with other library versions (three B9.1 picks) are rescored in the B9.2 environment; how far their score moved is recorded, not required to be zero.
 
-The rule, fixed now, is that a variant passes if, on this set, its rank correlation with perplexity on the held-out validation windows (64 to 584) is at least 0.6 and higher than the quick subset's rank correlation on the same set. A pass only licenses B12.2; it is not a result.
+**Proxy.** `scripts/block_error.py` (`eval/block_error.py`): for each block, the squared difference between the quantized and FP16 block outputs divided by the squared FP16 output, over the first 16 of the 128 committed C4 calibration sequences (8,192 tokens; the draw is rebuilt from the stream and checked against its hash). The registered scalar for each variant is the sum over the 22 blocks.
+
+**Rule, fixed before running.** `scripts/b12_rank_check.py`: a variant passes if, over the 34 configurations, its rank correlation with perplexity on the held-out validation windows (64 to 584) is at least 0.6 and higher than the quick subset's rank correlation on the same configurations. A pass only licenses B12.2; it is not a result.
+
+| Run | What | Sources (run_id) | Status |
+|---|---|---|---|
+| B12.1-01 to B12.1-18 | per-window rescoring of the other 18 B9.3-02 uniform splits, weights 0% to 1% (all but 0.1%, 0.15%, 0.2%) | dd9f2165, 1905171f, 1afe9ef9, 98d146fa, f002795f, ddf029a8, 84d8f58d, b227db3e, 7d6f44eb, 7d9412cf, 65e45b26, 497b6c59, 283cec08, fd543aa7, 54ce06f2, fb6a4827, 4db1380f, 3670503a | planned |
+| B12.1-19 to B12.1-21 | per-window rescoring of the RL v2 picks (B9.1-01, B9.1-03, B9.1-06) | a730d399, 3afcf537, 1c977865 | planned |
+| B12.1-22 to B12.1-24 | per-window rescoring of the B9 random-search picks | db817968, 50b88070, d61c3ab8 | planned |
+| B12.1-25 | per-window rescoring of the static allocation | 6f3d7cf5 | planned |
+| B12.1-26 | both proxy variants for all 34 configurations (`results/B12.1_proxy.jsonl`) | the 25 above and B10.4's nine sources | planned |
+| B12.1-27 | rank check (CPU, from committed rows) | B10.4, B12.1, B12.1_proxy | planned |
 
 ### B12.2: search with the passing reward (only if B12.1 passes)
 

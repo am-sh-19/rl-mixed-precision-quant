@@ -1263,7 +1263,18 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
         "split": "val",
         "ppl": 11.0,
         "config": QuantConfig(
-            0.05, cfg.allocs, meta={"exp_id": "B9.3-02", "calibration_ids_sha256": "calib"}
+            0.05,
+            cfg.allocs,
+            meta={
+                "exp_id": "B9.3-02",
+                "calibration_ids_sha256": "calib",
+                "gpu": "Tesla T4",
+                "batch_size": 8,
+                "torch": "t",
+                "transformers": "tr",
+                "datasets": "d",
+                "python": "p",
+            },
         ).to_dict(),
     }
     (tmp_path / "B9.3.jsonl").write_text(json.dumps(src) + "\n")
@@ -1299,6 +1310,9 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
     assert window_rescore.rescore(ev, {**src, "split": "val_subset"}, "B10.4-02", out)["window_nll"]
     with pytest.raises(SystemExit, match="does not reproduce"):
         window_rescore.rescore(ev, {**src, "split": "val_subset", "ppl": 11.5}, "B10.4-03", out)
+    moved = {**src, "config": {**src["config"], "meta": {**src["config"]["meta"], "transformers": "old"}}}
+    row = window_rescore.rescore(ev, {**moved, "ppl": 11.5, "split": "val"}, "B10.4-04", out)
+    assert row["config"]["meta"]["source_env_matches"] is False  # other libraries: recorded, not fatal
     other = {**src, "config": {**src["config"], "meta": {"calibration_ids_sha256": "other"}}}
     with pytest.raises(SystemExit, match="calibration"):
         window_rescore.rescore(ev, other, "B10.4-03", out)
@@ -1309,7 +1323,7 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
     rows = load_results(out)
     for r in rows:
         r["config"]["meta"] |= {"gpu": "Tesla T4", "batch_size": 8, "torch": "t"}
-    assert len(checked_rows(rows)) == 2
+    assert len(checked_rows(rows)) == 3
     with pytest.raises(SystemExit, match="more than one row"):
         checked_rows(rows + rows[:1])
 
@@ -1335,3 +1349,62 @@ def test_wikitext2_eval_window_losses_add_up_to_its_perplexity(monkeypatch):
     res = perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2, keep_windows=True)
     assert res.n_windows == len(res.window_nll) == 5
     assert math.exp(sum(res.window_nll) / res.n_tokens) == pytest.approx(res.ppl, rel=1e-6)
+
+
+def test_block_errors_separable_isolates_a_block_and_propagated_compounds():
+    torch = pytest.importorskip("torch")
+    import copy
+    from types import SimpleNamespace
+
+    from rlmpq.eval.block_error import block_errors
+
+    class Block(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lin = torch.nn.Linear(8, 8)
+
+        def forward(self, hidden_states, scale=1.0):
+            return (hidden_states + torch.tanh(self.lin(hidden_states)) * scale,)
+
+    class Tiny(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(0)
+            self.emb = torch.nn.Embedding(20, 8)
+            self.model = SimpleNamespace(layers=torch.nn.ModuleList([Block() for _ in range(3)]))
+            self.layers = self.model.layers  # registered as a submodule
+
+        def forward(self, x, use_cache=False):
+            h = self.emb(x)
+            for i, layer in enumerate(self.model.layers):
+                h = layer(h, scale=1.0)[0] if i % 2 else layer(hidden_states=h)[0]  # positional and keyword
+            return h
+
+    base = Tiny()
+    ids = np.random.default_rng(0).integers(0, 20, size=(5, 6))
+    same = block_errors(base, copy.deepcopy(base), ids, batch_size=2)
+    assert all(np.allclose(v, 0.0) for v in same.values())
+    quant = copy.deepcopy(base)
+    with torch.no_grad():
+        quant.model.layers[1].lin.weight.add_(0.5)
+    err = block_errors(base, quant, ids, batch_size=2)
+    assert (
+        err["separable"][0] == 0.0 and err["separable"][1] > 0.0 and err["separable"][2] == pytest.approx(0.0)
+    )
+    assert err["propagated"][0] == 0.0 and err["propagated"][1] == pytest.approx(err["separable"][1])
+    assert err["propagated"][2] > 0.0  # block 2 inherits block 1's error
+
+
+def test_b12_rank_check_rule():
+    _scripts_on_path()
+    from b12_rank_check import spearman, verdict
+
+    assert spearman([1, 2, 3], [10, 20, 30]) == pytest.approx(1.0)
+    assert spearman([1, 2, 3], [30, 20, 10]) == pytest.approx(-1.0)
+    assert spearman([1, 1, 2], [1, 1, 2]) == pytest.approx(1.0)
+    rows = [
+        {"held_out": h, "quick": q, "proxy_propagated": h * 2, "proxy_separable": -h}
+        for h, q in [(1.0, 3.0), (2.0, 1.0), (3.0, 2.0), (4.0, 4.0)]
+    ]
+    v = verdict(rows)
+    assert v["propagated"]["passes"] and not v["separable"]["passes"]
