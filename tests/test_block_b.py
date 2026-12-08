@@ -1230,7 +1230,7 @@ def test_paired_gap_interval_covers_noisy_gap_and_is_reproducible():
     assert lo0 < 0.0 < hi0
 
 
-def _fake_torch_ev(ppl, n_windows=6):
+def _fake_torch_ev(ppl, n_windows=70):
     from types import SimpleNamespace
 
     from rlmpq.eval.perplexity import PplResult
@@ -1262,16 +1262,22 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
         "seed": 0,
         "split": "val",
         "ppl": 11.0,
-        "config": QuantConfig(0.05, cfg.allocs, meta={"exp_id": "B9.3-02"}).to_dict(),
+        "config": QuantConfig(
+            0.05, cfg.allocs, meta={"exp_id": "B9.3-02", "calibration_ids_sha256": "calib"}
+        ).to_dict(),
     }
     (tmp_path / "B9.3.jsonl").write_text(json.dumps(src) + "\n")
+    trial = {**src, "split": "val_subset", "ppl": 11.5}  # a search logs its pick in its trials too
+    (tmp_path / "B9.3-02.trials.jsonl").write_text(json.dumps(trial) + "\n")
     assert window_rescore.find_row("abc12345", tmp_path, committed_only=False)["ppl"] == 11.0
+    (tmp_path / "B9.3.jsonl").write_text("")
+    assert window_rescore.find_row("abc12345", tmp_path, committed_only=False)["split"] == "val_subset"
     with pytest.raises(ValueError, match="found 0"):
         window_rescore.find_row("nope", tmp_path, committed_only=False)
 
     monkeypatch.setattr(window_rescore, "fp16_reference", lambda split: None)
     ev, res = _fake_torch_ev(11.0)
-    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a: res)
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: res)
     out = tmp_path / "B10.4.jsonl"
     row = window_rescore.rescore(ev, src, "B10.4-01", out)
     assert row["split"] == "val" and row["window_nll"] == list(res.window_nll)
@@ -1282,11 +1288,30 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
     assert load_results(out)[0]["window_nll"] == row["window_nll"]
 
     _, off = _fake_torch_ev(11.01)
-    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a: off)
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: off)
     with pytest.raises(SystemExit, match="does not reproduce"):
         window_rescore.rescore(ev, src, "B10.4-02", out)
     with pytest.raises(ValueError, match="experiment ID"):
         window_rescore.rescore(ev, src, "B10.4", out)
+
+    # a trial source is checked on its quick-subset windows
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: res)
+    assert window_rescore.rescore(ev, {**src, "split": "val_subset"}, "B10.4-02", out)["window_nll"]
+    with pytest.raises(SystemExit, match="does not reproduce"):
+        window_rescore.rescore(ev, {**src, "split": "val_subset", "ppl": 11.5}, "B10.4-03", out)
+    other = {**src, "config": {**src["config"], "meta": {"calibration_ids_sha256": "other"}}}
+    with pytest.raises(SystemExit, match="calibration"):
+        window_rescore.rescore(ev, other, "B10.4-03", out)
+
+    _scripts_on_path()
+    from window_intervals import checked_rows
+
+    rows = load_results(out)
+    for r in rows:
+        r["config"]["meta"] |= {"gpu": "Tesla T4", "batch_size": 8, "torch": "t"}
+    assert len(checked_rows(rows)) == 2
+    with pytest.raises(SystemExit, match="more than one row"):
+        checked_rows(rows + rows[:1])
 
 
 def test_wikitext2_eval_window_losses_add_up_to_its_perplexity(monkeypatch):
@@ -1306,6 +1331,7 @@ def test_wikitext2_eval_window_losses_add_up_to_its_perplexity(monkeypatch):
 
     ids = list(np.random.default_rng(0).integers(0, 50, size=16 * 5 + 3))
     monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids)
-    res = perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2)
+    assert perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2).window_nll == ()
+    res = perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2, keep_windows=True)
     assert res.n_windows == len(res.window_nll) == 5
     assert math.exp(sum(res.window_nll) / res.n_tokens) == pytest.approx(res.ppl, rel=1e-6)

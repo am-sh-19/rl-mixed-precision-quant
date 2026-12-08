@@ -139,14 +139,14 @@ The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 M
 - A pick identical to the anchor counts as "no improvement found".
 - "Learning helps" additionally requires every RL v3 test perplexity to be below every random-control test perplexity (B10.3-04 to B10.3-06). Otherwise the finding is "search near the uniform split helps", not "RL helps".
 - The validation split includes the 64 windows used for picking, so validation numbers are reported but test decides.
-- **Added 2026-12-08, before any B10 test score** (the B10.1-01 and B10.1-02 validation rows had been seen): a test-based win for either side stands only if B10.4's paired 95% interval for that gap, on the validation windows outside the quick subset, excludes zero in the same direction for every seed the win counts (three RL v3 seeds against the uniform split for a win either way; all nine RL v3 and random pairs for "learning helps"). Otherwise it is a tie. Why: the uniform split's score has no seed spread, but it carries window noise and was itself picked from 21 candidates on the quick subset, which δ does not cover.
+- **Added 2026-12-08, before any B10 test score, after the B10.1-01 and B10.1-02 validation rows had been seen** (committed in `results/B10.1.jsonl` with this amendment). Those two RL v3 picks scored 11.191 and 11.193 on validation, against 11.164 for the uniform split (a2e85e4a): both worse, so this amendment can only help RL v3 by turning a "uniform wins" into a tie. The rule: a test-based win for either side stands only if B10.4's paired 95% interval for that gap, on the validation windows outside the quick subset, excludes zero in the same direction for every seed the win counts (three RL v3 seeds against the uniform split for a win either way; all nine RL v3 and random pairs for "learning helps"). Otherwise it is a tie. Why: the uniform split's score has no seed spread, but it carries window noise and was itself picked from 21 candidates on the quick subset, which δ does not cover. The interval is validation evidence that a gap of that size exceeds window-to-window variation, not a confidence interval for the test gap (the uniform test score cannot be rescored). **The outcome is reported under both the original rule and this amended one.**
 
 ### B10.1: 300 evaluations each (validation split)
 
 | Run | What | Seed | run_id | Status |
 |---|---|---|---|---|
-| B10.1-01 | RL v3 | 0 | pending | planned |
-| B10.1-02 | RL v3 | 1 | pending | planned |
+| B10.1-01 | RL v3 | 0 | 84d445b5 | done |
+| B10.1-02 | RL v3 | 1 | 49c7fb35 | done |
 | B10.1-03 | RL v3 | 2 | pending | planned |
 | B10.1-04 | random control in the RL v3 action space | 0 | pending | planned |
 | B10.1-05 | random control in the RL v3 action space | 1 | pending | planned |
@@ -158,8 +158,8 @@ Each resumes from its B10.1 checkpoint (policy, trials and seen configurations) 
 
 | Run | What | Seed | run_id | Status |
 |---|---|---|---|---|
-| B10.2-01 | B10.1-01 continued to 600 | 0 | pending | planned |
-| B10.2-02 | B10.1-02 continued to 600 | 1 | pending | planned |
+| B10.2-01 | B10.1-01 continued to 600 | 0 | e05fdd41 | done |
+| B10.2-02 | B10.1-02 continued to 600 | 1 | 5355b3bb | done |
 | B10.2-03 | B10.1-03 continued to 600 | 2 | pending | planned |
 
 ### B10.3: test split, once each
@@ -174,7 +174,7 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 
 **Why.** δ only measures RL's seed spread. The uniform split is deterministic, but its score depends on which text windows are scored, and it was picked as the best of 21 on the quick subset. Every configuration is scored on the same windows, so each gap can be measured window by window and given an interval.
 
-**How.** `scripts/window_rescore.py` rescores a committed configuration on the full validation split and keeps each window's summed loss (`window_nll`); a source that is a validation row must reproduce its perplexity. Test is not evaluated. `scripts/window_intervals.py` resamples the 521 windows outside the quick subset in blocks of 10 consecutive windows (10,000 resamples, seed 0) and reports each gap as a relative perplexity change with a 95% percentile interval. Same session and environment as B10.3 (`--match-env results/B9.2.jsonl`). Nine evaluations; the uniform neighbours show how much of the uniform pick's lead over its own sweep is window noise.
+**How.** `scripts/window_rescore.py` rescores a committed configuration on the full validation split and keeps each window's summed loss (`window_nll`); the source's own score must come back (full validation for a picked row; its first 64 windows for a quick-subset trial row), and its calibration data must match. Test is not evaluated. `scripts/window_intervals.py` resamples the 521 windows outside the quick subset in blocks of 10 consecutive windows (10,000 resamples, seed 0) and reports each gap as a relative perplexity change with a 95% percentile interval; blocks of 5 and 20 are printed alongside as a sensitivity check, but the block-10 interval decides. Same session and environment as B10.3 (`--match-env results/B9.2.jsonl`). Nine evaluations; the uniform neighbours show how much of the uniform pick's lead over its own sweep is window noise.
 
 | Run | Source | Source run_id | run_id | Status |
 |---|---|---|---|---|

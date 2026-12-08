@@ -76,14 +76,20 @@ class PplResult:
     n_windows: int
     n_tokens: int  # predicted tokens: n_windows * (seq_len - 1)
     token_sha256: str  # hash of the windowed token ids, so matched evaluation is checkable
-    # summed NLL of each window, in window order: paired comparisons resample these. The total above is
-    # summed separately, exactly as before, so ppl does not move in the last bits.
+    # summed NLL of each window, in window order (only with keep_windows): paired comparisons resample
+    # these. The total above is summed separately, exactly as before, so ppl does not move in the last bits.
     window_nll: tuple[float, ...] = ()
 
 
 def wikitext2_eval(
-    model, tokenizer, split: str = "val_subset", seq_len: int = SEQ_LEN, batch_size: int = 8
+    model,
+    tokenizer,
+    split: str = "val_subset",
+    seq_len: int = SEQ_LEN,
+    batch_size: int = 8,
+    keep_windows: bool = False,
 ) -> PplResult:
+    """Perplexity on `split`; with keep_windows, also each window's summed loss (a second reduction)."""
     # Imported here, not at module top: TorchEvaluator (A5) will import this module, and
     # evaluator.py importing perplexity.py while perplexity.py imports evaluator.py is circular.
     from ..evaluator import SPLITS
@@ -104,8 +110,9 @@ def wikitext2_eval(
             logits = model(x).logits[:, :-1].float()  # fp32 for the log-softmax
             flat, target = logits.reshape(-1, logits.size(-1)), x[:, 1:].reshape(-1)
             nll_sum += F.cross_entropy(flat, target, reduction="sum").item()
-            per_token = F.cross_entropy(flat, target, reduction="none")
-            window_nll += per_token.view(x.size(0), -1).sum(dim=1).tolist()
+            if keep_windows:
+                per_token = F.cross_entropy(flat, target, reduction="none")
+                window_nll += per_token.view(x.size(0), -1).sum(dim=1).tolist()
             n_tokens += x[:, 1:].numel()
     return PplResult(ppl_from_nll(nll_sum, n_tokens), len(windows), n_tokens, token_sha256, tuple(window_nll))
 

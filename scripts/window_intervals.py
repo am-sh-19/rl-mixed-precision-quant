@@ -17,6 +17,7 @@ import math
 import numpy as np
 
 from rlmpq.eval.perplexity import VAL_SUBSET_WINDOWS
+from rlmpq.eval.provenance import assert_one_environment
 from rlmpq.results import load_results
 
 BLOCK = 10  # consecutive windows per resampled block: about 5k tokens, roughly one WikiText-2 article
@@ -54,6 +55,29 @@ def window_losses(row: dict, held_out: bool = True) -> np.ndarray:
     return w[VAL_SUBSET_WINDOWS:] if held_out else w
 
 
+def checked_rows(rows: list[dict]) -> list[dict]:
+    """window_rescore.py rows that can be paired: one per exp_id, full validation, one token set, one
+    evaluation environment. Anything else stops the comparison."""
+    rows = [r for r in rows if "window_nll" in r]
+    if not rows:
+        raise SystemExit("no rows with window losses")
+    ids = [r["config"]["meta"]["exp_id"] for r in rows]
+    if len(set(ids)) != len(ids):
+        raise SystemExit(f"more than one row for {sorted({i for i in ids if ids.count(i) > 1})}")
+    for r in rows:
+        m = r["config"]["meta"]
+        full = r["split"] == "val" and m["n_windows"] > VAL_SUBSET_WINDOWS
+        if not full or len(r["window_nll"]) != m["n_windows"]:
+            raise SystemExit(f"{r['run_id']} is not a full validation row with one loss per window")
+    if len({r["config"]["meta"]["token_sha256"] for r in rows}) != 1:
+        raise SystemExit("rows scored different token sets; they cannot be paired")
+    try:
+        assert_one_environment(rows)
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
+    return rows
+
+
 def label(row: dict) -> str:
     m = row["config"]["meta"]
     return f"{m['exp_id']} ({m.get('selected_from_exp_id') or row['method']}, {row['run_id']})"
@@ -65,17 +89,19 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--all-windows", action="store_true", help="include the quick slice")
     a = p.parse_args(argv)
 
-    rows = [r for r in load_results(a.path) if "window_nll" in r]
-    shas = {r["config"]["meta"]["token_sha256"] for r in rows}
-    if len(shas) != 1:
-        raise SystemExit(f"rows scored {len(shas)} different token sets; they cannot be paired")
+    rows = checked_rows(load_results(a.path))
     tpw = rows[0]["config"]["meta"]["n_tokens"] // rows[0]["config"]["meta"]["n_windows"]
     held = not a.all_windows
-    print(f"windows: {'outside the quick slice' if held else 'all'}; block {BLOCK}, {N_BOOT} resamples")
+    print(f"windows: {'outside the quick slice' if held else 'all'}; {N_BOOT} resamples; blocks of 5/10/20")
     for x, y in itertools.combinations(rows, 2):
-        mean, lo, hi = paired_gap(window_losses(x, held), window_losses(y, held))
-        pct = [100 * as_ratio(v, tpw) for v in (mean, lo, hi)]
-        print(f"{label(x)} vs {label(y)}: {pct[0]:+.2f}% [{pct[1]:+.2f}%, {pct[2]:+.2f}%]")
+        xs, ys = window_losses(x, held), window_losses(y, held)
+        cells = []
+        for block in (BLOCK, 5, 20):  # the registered block first; the others show sensitivity to it
+            mean, lo, hi = paired_gap(xs, ys, block=block)
+            pct = [100 * as_ratio(v, tpw) for v in (mean, lo, hi)]
+            cells.append(f"[{pct[1]:+.2f}%, {pct[2]:+.2f}%]")
+        gap = f"{pct[0]:+.2f}% {cells[0]}"  # the point estimate does not depend on the block size
+        print(f"{label(x)} vs {label(y)}: {gap} (block 5 {cells[1]}, block 20 {cells[2]})")
 
 
 if __name__ == "__main__":

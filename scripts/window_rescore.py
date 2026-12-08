@@ -28,15 +28,26 @@ from score_test import _committed
 
 
 def find_row(run_id: str, results_dir: str | Path = "results", committed_only: bool = True) -> dict:
-    """The single committed row with this run_id, trial logs included (runs.jsonl is not a record)."""
+    """The single committed row with this run_id (runs.jsonl is not a record). Step and final files come
+    first; trial logs (`*.trials.jsonl`, which repeat a search's picked row) are searched only if those
+    have none."""
     tracked = _committed(results_dir) if committed_only else None
-    hits = [
-        r
+    files = [
+        p
         for p in sorted(Path(results_dir).glob("*.jsonl"))
         if (tracked is None or p.name in tracked) and p.name != "runs.jsonl"
-        for r in load_results(p)
-        if r.get("run_id") == run_id
     ]
+    hits: list[dict] = []
+    for trials in (False, True):
+        hits = [
+            r
+            for p in files
+            if p.name.endswith(".trials.jsonl") == trials
+            for r in load_results(p)
+            if r.get("run_id") == run_id
+        ]
+        if hits:
+            break
     if len(hits) != 1:
         raise ValueError(f"expected one row with run_id {run_id} in {results_dir}/, found {len(hits)}")
     if hits[0].get("evaluator") != "torch":
@@ -46,7 +57,7 @@ def find_row(run_id: str, results_dir: str | Path = "results", committed_only: b
 
 def rescore(ev, row: dict, exp_id: str, out: str | Path, match_env: str | Path | None = None) -> dict:
     """Evaluate `row`'s configuration on full validation with per-window losses; append and return the row."""
-    from rlmpq.eval.perplexity import SEQ_LEN, wikitext2_eval
+    from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, wikitext2_eval
 
     if not EXP_ID.fullmatch(exp_id):
         raise ValueError(f"experiment ID must look like B10.4-01 (task.step-run), got {exp_id!r}")
@@ -60,7 +71,9 @@ def rescore(ev, row: dict, exp_id: str, out: str | Path, match_env: str | Path |
     if cfg.key() != QuantConfig.from_dict(row["config"]).key():
         raise AssertionError(f"{row['run_id']}: configuration changed on reload")
 
-    res = wikitext2_eval(ev.build(cfg), ev.tok, "val", SEQ_LEN, ev.batch_size)
+    if src.get("calibration_ids_sha256") != ev.calibration_sha:
+        raise SystemExit(f"{row['run_id']}: calibration data differs from the run that scored it")
+    res = wikitext2_eval(ev.build(cfg), ev.tok, "val", SEQ_LEN, ev.batch_size, keep_windows=True)
     ref = fp16_reference("val")
     if ref is not None:
         assert_same_tokens(ref, res, "val")
@@ -68,10 +81,18 @@ def rescore(ev, row: dict, exp_id: str, out: str | Path, match_env: str | Path |
         raise AssertionError(f"{len(res.window_nll)} window losses for {res.n_windows} windows")
     if not math.isclose(math.exp(sum(res.window_nll) / res.n_tokens), res.ppl, rel_tol=1e-5):
         raise AssertionError("window losses do not add up to the perplexity")
+    # The source's own score must come back: full validation, or the quick subset (its first windows,
+    # scored in the same batches) for a trial row.
     if row.get("split") == "val":
-        meta["source_ppl_rel_diff"] = abs(res.ppl / row["ppl"] - 1.0)
-        if not math.isclose(res.ppl, row["ppl"], rel_tol=1e-6):
-            raise SystemExit(f"{row['run_id']}: validation ppl {res.ppl!r} does not reproduce {row['ppl']!r}")
+        again = res.ppl
+    elif row.get("split") == "val_subset":
+        k = VAL_SUBSET_WINDOWS
+        again = math.exp(sum(res.window_nll[:k]) / (k * (res.n_tokens // res.n_windows)))
+    else:
+        raise ValueError(f"{row['run_id']}: source split {row.get('split')!r} is not val or val_subset")
+    meta["source_ppl_rel_diff"] = abs(again / row["ppl"] - 1.0)
+    if not math.isclose(again, row["ppl"], rel_tol=1e-6):
+        raise SystemExit(f"{row['run_id']}: {row['split']} ppl {again!r} does not reproduce {row['ppl']!r}")
 
     cfg.meta |= {"calibration_ids_sha256": ev.calibration_sha, **eval_meta(res, ev.batch_size, ev.env)}
     rec = RunRecord(
