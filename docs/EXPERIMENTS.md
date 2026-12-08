@@ -125,3 +125,46 @@ The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 M
 | B9.3-03 | test score of the B9.3-02 pick `a2e85e4a` (`score_test.py`) | 0 | `e7936db1` | done |
 
 **Outcome under the decision rule:** the budget-filling uniform split scores below the lowest RL seed on test (rows in `results/B9.3.jsonl` and `results/B9.2.jsonl`), so the uniform split wins. RL v2 does not beat a uniform split of the same memory at the 5% budget.
+
+## B10: RL v3, a finer grid around the budget-filling uniform split
+
+**Why.** B9.3 showed that a uniform split filling the 5% budget (0.1% weights, 1.95% activations in every block) beats RL v2 on test. RL v2 picked a similar shape but could only move weights in 0.5% steps. Weight salience is concentrated in the first blocks (`results/salience_tinyllama.json`: blocks 0 to 2 well above the rest), so a per-block policy on a fine enough grid has something a uniform split cannot express.
+
+**RL v3 (`rl_anchored_fine`).** Each block chooses weights 0, 0.1 or 0.2% and activations 1.5, 1.95 or 2.5% (`FINE_WEIGHT_FRACS` x `FINE_ACT_FRACS` in `rl/env.py`; `config.py` is unchanged). The anchor is the B9.3-02 pick, and the reward is improvement over that uniform split on the quick subset, so choosing the anchor in every block reproduces it with zero reward. A weight option of 0 lets the policy take weight protection away from insensitive blocks to pay for more elsewhere. PPO settings are the frozen B8 ones (pace cap 1.5, learning rate 5e-4, entropy 0.01, 2 episodes per update, 6 epochs), not re-tuned for this action space. The random-search control (`random_anchored_fine`) draws from the same actions under the same masks. Every run is pinned to the B9.2 environment (`--match-env results/B9.2.jsonl`).
+
+**Evaluation counts.** The uniform split cost 21 evaluations. RL v3 and its random control each add 300 on top of the sweep that found their anchor; tables label them "21 + 300".
+
+**Decision rule, fixed before running.** U is the B9.3-03 test perplexity. δ is the spread (highest minus lowest) of the RL v2 test perplexities B9.2-01 to B9.2-03.
+- RL v3 beats the uniform split if all three RL v3 test perplexities (B10.3-01 to B10.3-03) are below U − δ. Uniform wins if the best of the three is at or above U. Anything else is a tie: local refinement gives no reliable gain.
+- A pick identical to the anchor counts as "no improvement found".
+- "Learning helps" additionally requires every RL v3 test perplexity to be below every random-control test perplexity (B10.3-04 to B10.3-06). Otherwise the finding is "search near the uniform split helps", not "RL helps".
+- The validation split includes the 64 windows used for picking, so validation numbers are reported but test decides.
+
+### B10.1: 300 evaluations each (validation split)
+
+| Run | What | Seed | run_id | Status |
+|---|---|---|---|---|
+| B10.1-01 | RL v3 | 0 | pending | planned |
+| B10.1-02 | RL v3 | 1 | pending | planned |
+| B10.1-03 | RL v3 | 2 | pending | planned |
+| B10.1-04 | random control in the RL v3 action space | 0 | pending | planned |
+| B10.1-05 | random control in the RL v3 action space | 1 | pending | planned |
+| B10.1-06 | random control in the RL v3 action space | 2 | pending | planned |
+
+### B10.2: the same RL v3 runs continued to 600 evaluations (validation only)
+
+Each resumes from its B10.1 checkpoint (policy, trials and seen configurations) and picks the best of all 600. Test is scored once per method and seed, and B10.1 uses it, so B10.2 is compared on validation only. It answers "does longer training help" and never replaces the B10.1 headline.
+
+| Run | What | Seed | run_id | Status |
+|---|---|---|---|---|
+| B10.2-01 | B10.1-01 continued to 600 | 0 | pending | planned |
+| B10.2-02 | B10.1-02 continued to 600 | 1 | pending | planned |
+| B10.2-03 | B10.1-03 continued to 600 | 2 | pending | planned |
+
+### B10.3: test split, once each
+
+The six B10.1 picks, scored once on test in one session in the B9.2 environment (`score_test.py --match-env results/B9.2.jsonl`), after their validation rows are committed.
+
+| Run | Source | run_id | Status |
+|---|---|---|---|
+| B10.3-01 to B10.3-06 | B10.1-01 to B10.1-06 | pending | planned |

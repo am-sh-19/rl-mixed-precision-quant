@@ -1150,6 +1150,13 @@ def test_anchored_fine_actions_keep_and_reserve():
         AllocationEnv(StubEvaluator(), 0.05, mode="anchored_fine", min_act_frac=0.005)
     with pytest.raises(ValueError, match="notches must be 1"):
         _fine_env(notches=2)
+    with pytest.raises(ValueError, match="use 0.05"):
+        AllocationEnv(StubEvaluator(), 0.10, mode="anchored_fine", min_act_frac=0.015)
+    with pytest.raises(ValueError, match="pace_cap below 1"):
+        _fine_env(pace_cap=0.5)
+    obs, _ = env.reset(seed=0)
+    env.step(FINE_ACTIONS.index((0.002, 0.025)))
+    assert env._obs()[4:6] == pytest.approx([1.0, 1.0])  # previous block at the fine grid's maxima
 
 
 @pytest.mark.parametrize("seed", range(3))

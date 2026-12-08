@@ -37,7 +37,7 @@ _VALID_MODES = ("joint", "weight_only", "act_only", "anchored", "anchored_fine")
 ANCHOR = LayerAlloc(0.005, 0.01)  # best uniform split on val (run_id 46cde15f)
 # RL v3: the best budget-filling uniform split (B9.3-02, run_id a2e85e4a) and one finer step either side.
 ANCHOR_FINE = LayerAlloc(0.001, 0.0195)
-FINE_WEIGHT_FRACS: tuple[float, ...] = (0.0005, 0.001, 0.002)
+FINE_WEIGHT_FRACS: tuple[float, ...] = (0.0, 0.001, 0.002)  # 0 lets a block drop weights entirely
 FINE_ACT_FRACS: tuple[float, ...] = (0.015, 0.0195, 0.025)
 FINE_ACTIONS: list[tuple[float, float]] = [(w, a) for w in FINE_WEIGHT_FRACS for a in FINE_ACT_FRACS]
 
@@ -81,7 +81,11 @@ class AllocationEnv(gym.Env):
             raise ValueError(f"notches must be >= 1, got {notches}")
         if mode not in _VALID_MODES:
             raise ValueError(f"mode must be one of {_VALID_MODES}, got {mode!r}")
+        if pace_cap is not None and pace_cap < 1.0:
+            raise ValueError(f"pace_cap below 1 can leave no affordable action, got {pace_cap}")
         if mode == "anchored_fine":
+            if budget_frac != 0.05:
+                raise ValueError("anchored_fine is anchored at the split that fills the 5% budget; use 0.05")
             if notches != 1:
                 raise ValueError("anchored_fine has one step either side of its anchor; notches must be 1")
             if min_act_frac != min(FINE_ACT_FRACS):
@@ -96,6 +100,9 @@ class AllocationEnv(gym.Env):
             raise ValueError("anchored mode reserves its cheapest action: min_act_frac must be 0.005")
         self.pace_cap = 2.0 if pace_cap is None and mode.startswith("anchored") else pace_cap
         self.actions = FINE_ACTIONS if mode == "anchored_fine" else ACTIONS
+        # previous-block features scaled by this action set's maxima (the full grid's 0.04 outside fine mode)
+        self._max_w = max(w for w, _ in self.actions)
+        self._max_a = max(a for _, a in self.actions)
         self.ev = evaluator
         self.budget_frac = budget_frac
         self.latency_weight = latency_weight
@@ -118,7 +125,7 @@ class AllocationEnv(gym.Env):
         else:
             ws = _neighbours(WEIGHT_FRAC_GRID, ANCHOR.weight_frac, notches)
             acts = _neighbours(ACT_FRAC_GRID, ANCHOR.act_frac, notches)
-            self._mode_mask = np.array([w in ws and a in acts for w, a in ACTIONS], dtype=bool)
+            self._mode_mask = np.array([w in ws and a in acts for w, a in acts_list], dtype=bool)
         if self.min_act_frac > 0.0:
             self._mode_mask &= np.array([a >= self.min_act_frac for _, a in acts_list], dtype=bool)
         # Every later block must still afford the cheapest allowed action: reserve its cost for each of them.
@@ -159,8 +166,8 @@ class AllocationEnv(gym.Env):
                 pace,
                 math.log1p(max(float(self.w_sal[l]), 0.0)),
                 math.log1p(max(float(self.a_sal[l]), 0.0)),
-                prev.weight_frac / max(WEIGHT_FRAC_GRID),
-                prev.act_frac / max(ACT_FRAC_GRID),
+                prev.weight_frac / self._max_w,
+                prev.act_frac / self._max_a,
                 0.0 if self.budget <= 0 else self.remaining / self.budget,
             ],
             dtype=np.float32,
