@@ -147,10 +147,10 @@ The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 M
 |---|---|---|---|---|
 | B10.1-01 | RL v3 | 0 | 84d445b5 | done |
 | B10.1-02 | RL v3 | 1 | 49c7fb35 | done |
-| B10.1-03 | RL v3 | 2 | pending | planned |
-| B10.1-04 | random control in the RL v3 action space | 0 | pending | planned |
-| B10.1-05 | random control in the RL v3 action space | 1 | pending | planned |
-| B10.1-06 | random control in the RL v3 action space | 2 | pending | planned |
+| B10.1-03 | RL v3 | 2 | df7cd96b | done |
+| B10.1-04 | random control in the RL v3 action space | 0 | 1462a9f5 | done |
+| B10.1-05 | random control in the RL v3 action space | 1 | 7dd16251 | done |
+| B10.1-06 | random control in the RL v3 action space | 2 | f65d68f4 | done |
 
 ### B10.2: the same RL v3 runs continued to 600 evaluations (validation only)
 
@@ -160,7 +160,7 @@ Each resumes from its B10.1 checkpoint (policy, trials and seen configurations) 
 |---|---|---|---|---|
 | B10.2-01 | B10.1-01 continued to 600 | 0 | e05fdd41 | done |
 | B10.2-02 | B10.1-02 continued to 600 | 1 | 5355b3bb | done |
-| B10.2-03 | B10.1-03 continued to 600 | 2 | pending | planned |
+| B10.2-03 | B10.1-03 continued to 600 | 2 | 5118eff2 | done |
 
 ### B10.3: test split, once each
 
@@ -181,5 +181,5 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 | B10.4-01 | uniform split pick, 0.1% weights + 1.95% activations (B9.3-02) | a2e85e4a | pending | planned |
 | B10.4-02 | uniform split 0.2% + 1.8% (B9.3-02 trial, 2nd on the quick subset) | f706bcef | pending | planned |
 | B10.4-03 | uniform split 0.15% + 1.85% (B9.3-02 trial, 3rd on the quick subset) | 8729b7a0 | pending | planned |
-| B10.4-04 to B10.4-06 | RL v3 picks B10.1-01 to B10.1-03 | 84d445b5, 49c7fb35, pending | pending | planned |
-| B10.4-07 to B10.4-09 | random-control picks B10.1-04 to B10.1-06 | pending | pending | planned |
+| B10.4-04 to B10.4-06 | RL v3 picks B10.1-01 to B10.1-03 | 84d445b5, 49c7fb35, df7cd96b | pending | planned |
+| B10.4-07 to B10.4-09 | random-control picks B10.1-04 to B10.1-06 | 1462a9f5, 7dd16251, f65d68f4 | pending | planned |
