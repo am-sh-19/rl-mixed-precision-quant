@@ -17,6 +17,7 @@ revision next to the token and calibration hashes; compare only rows that agree 
 (`provenance.assert_one_environment`).
 """
 
+import gc
 import json
 from pathlib import Path
 
@@ -111,6 +112,7 @@ class TorchEvaluator:
         if self._last is None or self._last[0] != key:
             self._last = None  # free the previous model before building the next
             if self.offload_base and self.device.startswith("cuda"):
+                gc.collect()
                 torch.cuda.empty_cache()
             target = self.device if self.offload_base else None
             self._last = (key, apply_config(self.base, cfg, self.scores_fn, target_device=target))

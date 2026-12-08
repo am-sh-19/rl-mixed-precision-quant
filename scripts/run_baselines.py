@@ -103,15 +103,24 @@ def main():
 
     tok = AutoTokenizer.from_pretrained(spec.hf_id)
     model = AutoModelForCausalLM.from_pretrained(spec.hf_id, torch_dtype=getattr(torch, spec.dtype))
-    model.to(a.device)
     cfg = QuantConfig.uniform(0.0, model=spec)  # no exception budget: weight_frac = act_frac = 0
     cfg.w_bits, cfg.a_bits = BITS[a.method]
     cfg.group_size = GROUP_SIZE.get(a.method, cfg.group_size)
     if quantized:
         block_linears = frozenset(lin.name for lin in spec.linears)
-        n = apply_uniform_quant(model, cfg.w_bits, cfg.a_bits, cfg.group_size, block_linears=block_linears)
+        # Keep unquantized weights on CPU and quantize linear-by-linear onto a.device (1x VRAM).
+        n = apply_uniform_quant(
+            model,
+            cfg.w_bits,
+            cfg.a_bits,
+            cfg.group_size,
+            block_linears=block_linears,
+            target_device=a.device,
+        )
         assert n == spec.n_layers * len(spec.linears), n
         print(f"replaced {n} linears with W{cfg.w_bits}A{cfg.a_bits} fake-quant")
+    else:
+        model.to(a.device)
     env["model_revision"] = model_revision(spec.hf_id)
     env["model_commit"] = getattr(model.config, "_commit_hash", None)
     bos_policy = bos_policy_for(tok)

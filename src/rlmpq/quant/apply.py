@@ -48,8 +48,17 @@ def _quantize_blocks(
     the shared source linear."""
     if any(isinstance(m, QuantLinear) for m in model.modules()):
         raise ValueError("model already contains QuantLinear; apply to a freshly loaded FP16 model")
+    # Collect only parent modules (never the nn.Linear children themselves), so replacing each child
+    # lets Python free its GPU weight immediately instead of holding 2x model weights in VRAM.
+    parents = [
+        (parent_name, parent)
+        for parent_name, parent in model.named_modules()
+        if any(
+            name in block_linears and isinstance(child, nn.Linear) for name, child in parent.named_children()
+        )
+    ]
     n = 0
-    for parent_name, parent in list(model.named_modules()):
+    for parent_name, parent in parents:
         for name, child in list(parent.named_children()):
             if name in block_linears and isinstance(child, nn.Linear):
                 key = f"{parent_name}.{name}" if parent_name else name
@@ -65,6 +74,7 @@ def _quantize_blocks(
                     device=target_device,
                 )
                 setattr(parent, name, quant)
+                del child
                 n += 1
     return n
 
@@ -78,13 +88,16 @@ def apply_uniform_quant(
     act_frac: float = 0.0,
     scores_fn: Callable[[torch.Tensor, str], torch.Tensor] = weight_norm_scores,
     block_linears: frozenset[str] = BLOCK_LINEARS,
+    target_device: torch.device | str | None = None,
 ) -> int:
     """`_quantize_blocks` with the same weight_frac (A3) and act_frac (A4) in every layer, IN PLACE.
 
     Quantizes the weights currently in `model`: call it on a freshly loaded FP16 model, never on one that
     was already quantized (QuantLinear keeps only the quantized weight, so it cannot be re-applied).
+    When `model` starts on CPU, pass `target_device="cuda"` to quantize each linear directly onto GPU
+    without ever holding two full copies in VRAM.
     To evaluate many configs use `apply_config`, which builds each from the cached FP16 model."""
-    return _quantize_blocks(
+    n = _quantize_blocks(
         model,
         lambda _: (weight_frac, act_frac),
         w_bits,
@@ -92,7 +105,11 @@ def apply_uniform_quant(
         group_size,
         scores_fn,
         block_linears=block_linears,
+        target_device=target_device,
     )
+    if target_device is not None:
+        model.to(target_device)
+    return n
 
 
 def apply_config(
