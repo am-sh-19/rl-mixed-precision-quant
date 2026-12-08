@@ -122,4 +122,6 @@ The best uniform split on the action grid (0.5% weights, 1% activations, 20.42 M
 |---|---|---|---|---|
 | B9.3-01 | `uniform_fill` with 5 weight fractions (0 to 1% in 0.25% steps) | 0 | none | stopped after 2 quick-subset evaluations, before validation or test, when review asked for a finer sweep and a pre-evaluation environment check |
 | B9.3-02 | `uniform_fill`, 21 weight fractions, best on the quick subset, reported on validation | 0 | `a2e85e4a` | done |
-| B9.3-03 | test score of the B9.3-02 pick `a2e85e4a` (`score_test.py`) | 0 | pending | planned |
+| B9.3-03 | test score of the B9.3-02 pick `a2e85e4a` (`score_test.py`) | 0 | `e7936db1` | done |
+
+**Outcome under the decision rule:** the budget-filling uniform split scores below the lowest RL seed on test (rows in `results/B9.3.jsonl` and `results/B9.2.jsonl`), so the uniform split wins. RL v2 does not beat a uniform split of the same memory at the 5% budget.
