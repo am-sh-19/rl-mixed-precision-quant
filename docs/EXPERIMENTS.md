@@ -168,7 +168,12 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 
 | Run | Source | run_id | Status |
 |---|---|---|---|
-| B10.3-01 to B10.3-06 | B10.1-01 to B10.1-06 | pending | planned |
+| B10.3-01 | B10.1-01 (RL v3, seed 0) | 2e7ea5ab | done |
+| B10.3-02 | B10.1-02 (RL v3, seed 1) | ea4f2731 | done |
+| B10.3-03 | B10.1-03 (RL v3, seed 2) | 08b1f0d1 | done |
+| B10.3-04 | B10.1-04 (random control, seed 0) | f4aa5677 | done |
+| B10.3-05 | B10.1-05 (random control, seed 1) | c56fd3da | done |
+| B10.3-06 | B10.1-06 (random control, seed 2) | 163c7dfe | done |
 
 ### B10.4: per-window validation losses and paired intervals
 
@@ -178,8 +183,20 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 
 | Run | Source | Source run_id | run_id | Status |
 |---|---|---|---|---|
-| B10.4-01 | uniform split pick, 0.1% weights + 1.95% activations (B9.3-02) | a2e85e4a | pending | planned |
-| B10.4-02 | uniform split 0.2% + 1.8% (B9.3-02 trial, 2nd on the quick subset) | f706bcef | pending | planned |
-| B10.4-03 | uniform split 0.15% + 1.85% (B9.3-02 trial, 3rd on the quick subset) | 8729b7a0 | pending | planned |
-| B10.4-04 to B10.4-06 | RL v3 picks B10.1-01 to B10.1-03 | 84d445b5, 49c7fb35, df7cd96b | pending | planned |
-| B10.4-07 to B10.4-09 | random-control picks B10.1-04 to B10.1-06 | 1462a9f5, 7dd16251, f65d68f4 | pending | planned |
+| B10.4-01 | uniform split pick, 0.1% weights + 1.95% activations (B9.3-02) | a2e85e4a | d4a5ad07 | done |
+| B10.4-02 | uniform split 0.2% + 1.8% (B9.3-02 trial, 2nd on the quick subset) | f706bcef | a1c48e75 | done |
+| B10.4-03 | uniform split 0.15% + 1.85% (B9.3-02 trial, 3rd on the quick subset) | 8729b7a0 | 7f139fe0 | done |
+| B10.4-04 to B10.4-06 | RL v3 picks B10.1-01 to B10.1-03 | 84d445b5, 49c7fb35, df7cd96b | ff9e4e2f, 92809bad, ae958f55 | done |
+| B10.4-07 to B10.4-09 | random-control picks B10.1-04 to B10.1-06 | 1462a9f5, 7dd16251, f65d68f4 | 126e863e, c984cd50, 339c25d6 | done |
+
+All nine reproduced their source scores (relative difference 0 for the picked rows, below 1e-7 for the two trial rows). The intervals printed on Colab and recomputed locally from `results/B10.4.jsonl` are identical.
+
+### B10 outcome: the uniform split wins, under both the original and the amended rule
+
+All scores are perplexity (lower is better), from `results/B9.2.jsonl`, `B9.3.jsonl`, `B10.3.jsonl` and `B10.4.jsonl`. U = 10.982 (B9.3-03), δ = 0.030, so U − δ = 10.952.
+
+- **Original rule.** RL v3 test: 11.023, 11.037, 11.006. The best seed is at or above U, so the uniform split wins.
+- **Amended rule.** On the 521 validation windows outside the quick subset, the uniform split is better than each RL v3 pick by 0.31% [0.16, 0.46], 0.29% [0.12, 0.46] and 0.25% [0.08, 0.43] (95% intervals, block 10). All three exclude zero, so the uniform win stands. Blocks of 5 and 20 agree.
+- **Learning helps: no.** Random-control test: 10.996, 11.002, 11.015. Seed 0 of the random control beats all three RL v3 seeds on test. On validation, seed 0 of the random control is better than every RL v3 pick, with intervals that exclude zero; the other RL v3 and random pairs are within noise.
+- **The uniform pick is not a lucky draw.** It beats its two nearest uniform neighbours by 0.21% and 0.20%, both intervals excluding zero. Those neighbours are within noise of every RL v3 and random pick.
+- **Reading.** Every search pick looked better than the uniform split on the 64 quick-subset windows and was worse on the rest. With a reward measured on 64 windows, per-block search near the best uniform split fits the quick subset rather than finding a better allocation, and RL v3 fits it more than random sampling does.
