@@ -1125,3 +1125,62 @@ def test_uniform_fill_fills_the_budget_and_picks_on_val_subset(tmp_path: Path):
     )
     assert splits.count("val") == 1 and out.n_unique == len(weights)
     assert out.final_rec.method == "uniform_fill" and out.final_rec.config["meta"]["exp_id"] == "B9.3-01"
+
+
+def _fine_env(**kw):
+    return AllocationEnv(StubEvaluator(), 0.05, mode="anchored_fine", min_act_frac=0.015, **kw)
+
+
+def test_anchored_fine_actions_keep_and_reserve():
+    from rlmpq.rl.env import ANCHOR_FINE, FINE_ACTIONS
+
+    env = _fine_env()
+    assert env.actions == FINE_ACTIONS and env.action_space.n == 9 and env.pace_cap == 2.0
+    assert env._reserve_unit == pytest.approx(min(env.costs))  # cheapest fine action, not the old floor
+    env.reset(seed=0)
+    keep = FINE_ACTIONS.index((ANCHOR_FINE.weight_frac, ANCHOR_FINE.act_frac))
+    for _ in range(TINYLLAMA.n_layers):
+        assert env.action_masks()[keep]
+        _, r, done, _, info = env.step(keep)
+    # keeping the anchor everywhere is the budget-filling uniform split, with zero reward against itself
+    assert done and info["n_clipped"] == 0 and r == pytest.approx(0.0)
+    assert all(a == ANCHOR_FINE for a in info["cfg"].allocs) and is_feasible(info["cfg"])
+
+    with pytest.raises(ValueError, match="min_act_frac must be 0.015"):
+        AllocationEnv(StubEvaluator(), 0.05, mode="anchored_fine", min_act_frac=0.005)
+    with pytest.raises(ValueError, match="notches must be 1"):
+        _fine_env(notches=2)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_anchored_fine_greedy_and_clipped_spending_stay_feasible(seed):
+    from rlmpq.rl.env import FINE_ACTIONS
+
+    env = _fine_env(pace_cap=1.5)
+    env.reset(seed=seed)
+    costliest = max(range(len(FINE_ACTIONS)), key=lambda i: env.costs[i])
+    for _ in range(TINYLLAMA.n_layers):
+        assert env.action_masks().any()
+        _, _, done, _, info = env.step(costliest)  # clipped once the budget runs short
+    assert done and is_feasible(info["cfg"]) and info["n_clipped"] > 0
+    assert all((a.weight_frac, a.act_frac) in FINE_ACTIONS for a in info["cfg"].allocs)
+
+
+def test_fine_methods_run_through_run_search(tmp_path: Path):
+    pytest.importorskip("sb3_contrib")
+    import sys
+
+    from rlmpq.rl.env import FINE_ACT_FRACS, FINE_WEIGHT_FRACS
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_search
+
+    kw = dict(min_act_frac=0.015, pace_cap=1.5, runs_path=tmp_path / "r.jsonl")
+    for method, extra in (("rl_anchored_fine", {"episodes": 4}), ("random_anchored_fine", {"n": 6})):
+        out = run_search.run_search(StubEvaluator(), method, 0.05, **kw, **extra)
+        meta = out.final_rec.config["meta"]
+        assert meta["pace_cap"] == 1.5 and meta["notches"] == 1
+        allocs = out.final_rec.config["allocs"]
+        assert all(a["weight_frac"] in FINE_WEIGHT_FRACS and a["act_frac"] in FINE_ACT_FRACS for a in allocs)
+    with pytest.raises(ValueError, match="notches"):
+        run_search.run_search(StubEvaluator(), "rl_anchored_fine", 0.05, notches=2, **kw)

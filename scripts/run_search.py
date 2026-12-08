@@ -28,6 +28,8 @@ SEARCH_METHODS = (
     "rl_act_only",
     "rl_anchored",
     "random_anchored",
+    "rl_anchored_fine",
+    "random_anchored_fine",
     "uniform_fill",
 )
 METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
@@ -88,8 +90,8 @@ def run_search(
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
         raise ValueError(f"{method} requires min_act_frac=0.0")
-    if notches != 1 and not method.endswith("anchored"):
-        raise ValueError(f"--notches applies only to anchored methods, not {method}")
+    if notches != 1 and not method.endswith("_anchored"):
+        raise ValueError(f"--notches applies only to anchored methods (not _fine), not {method}")
     if exp_id is not None and not EXP_ID.fullmatch(exp_id):
         raise ValueError(f"experiment ID must look like B8.3-01 (task.step-run), got {exp_id!r}")
 
@@ -124,7 +126,7 @@ def run_search(
         cfg, _, trials = uniform_fill_search(
             controller.ev, budget, on_eval=controller.record_trial, min_act_frac=min_act_frac
         )
-    elif method == "random_anchored":
+    elif method in ("random_anchored", "random_anchored_fine"):
         cfg, _, trials = random_policy_search(
             controller.ev,
             budget,
@@ -134,6 +136,7 @@ def run_search(
             pace_cap=pace_cap,
             on_eval=controller.record_trial,
             notches=notches,
+            mode=method.removeprefix("random_"),
         )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
@@ -174,9 +177,9 @@ def run_search(
             meta["n_episodes"] = len(trials)
             if ppo_overrides:
                 meta["ppo_overrides"] = dict(ppo_overrides)
-        if pace_cap is not None and (is_rl or method == "random_anchored"):
+        if pace_cap is not None and (is_rl or method.startswith("random_anchored")):
             meta["pace_cap"] = float(pace_cap)
-        if method.endswith("anchored"):
+        if "anchored" in method:
             meta["notches"] = int(notches)
         selected_cfg = replace(selected_cfg, meta=meta)
     else:
