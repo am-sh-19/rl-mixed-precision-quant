@@ -60,7 +60,7 @@ def test_no_macro_clashes_with_poster():
 
 
 def test_committed_paper_numbers_are_current():
-    for path, text in pp.outputs(pp.pn.load_rows()).items():
+    for path, text in pp.outputs(pp.load_rows()).items():
         assert path.read_text() == text, f"rerun scripts/paper_numbers.py ({path.name})"
 
 
@@ -70,3 +70,41 @@ def test_earlyw_min_max():
     rows = {"e": alloc_row("e", early), "m": alloc_row("m", mixed)}
     assert pp.value("earlyw_min", ("e", "m"), rows) == pytest.approx(0.0)
     assert pp.value("earlyw_max", ("e", "m"), rows) == pytest.approx(100.0)
+
+
+def test_group_kinds():
+    rows = {
+        k: row(k, p, n_configs_evaluated=n)
+        for k, p, n in (("a", 10.0, 3), ("b", 12.0, 4), ("c", 9.0, 5), ("d", 11.0, 6))
+    }
+    assert pp.value("meanlower", ("a", "b", "c", "d"), rows) == pytest.approx(100 * (1 - 10.0 / 11.0))
+    assert pp.value("min", ("a", "b"), rows) == 10.0 and pp.value("max", ("a", "b"), rows) == 12.0
+    assert pp.value("count", ("a", "b", "c"), rows) == 3 and pp.value("nsum", ("a", "b"), rows) == 7
+    # static 12, fp16 9, group mean 10: closes 2 of the 3-point gap
+    assert pp.value("gapclosed", ("b", "c", "a"), rows) == pytest.approx(100 * 2 / 3)
+    with pytest.raises(ValueError):
+        pp.value("meanlower", ("a", "b", "c"), rows)
+
+
+def test_environment_kinds_and_check():
+    def env_row(rid, tf):
+        return row(
+            rid, 1.0, config={"meta": dict(zip(pp.ENV_KEYS, ("T4", 8, "2", tf, "4", "3"), strict=True))}
+        )
+
+    rows = {"x": env_row("x", "5.1"), "y": env_row("y", "5.1"), "z": env_row("z", "5.2")}
+    assert pp.value("nenv", ("x", "y", "z"), rows) == 2
+    old = pp.SAME_ENV
+    try:
+        pp.SAME_ENV = (("x", "y"),)
+        pp.check_same_env(rows)
+        pp.SAME_ENV = (("x", "z"),)
+        with pytest.raises(SystemExit, match="one recorded environment"):
+            pp.check_same_env(rows)
+    finally:
+        pp.SAME_ENV = old
+
+
+def test_step_files_must_be_registered():
+    rows = pp.load_rows()
+    assert "42bdd638" in rows and "a730d399" in rows  # B9.2 and B8.1 rows are loaded
