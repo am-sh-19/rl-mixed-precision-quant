@@ -199,4 +199,28 @@ All scores are perplexity (lower is better), from `results/B9.2.jsonl`, `B9.3.js
 - **Amended rule.** On the 521 validation windows outside the quick subset, the uniform split is better than each RL v3 pick by 0.31% [0.16, 0.46], 0.29% [0.12, 0.46] and 0.25% [0.08, 0.43] (95% intervals, block 10). All three exclude zero, so the uniform win stands. Blocks of 5 and 20 agree.
 - **Learning helps: no.** Random-control test: 10.996, 11.002, 11.015. Seed 0 of the random control beats all three RL v3 seeds on test. On validation, seed 0 of the random control is better than every RL v3 pick, with intervals that exclude zero; the other RL v3 and random pairs are within noise.
 - **The uniform pick is not a lucky draw.** It beats its two nearest uniform neighbours by 0.21% and 0.20%, both intervals excluding zero. Those neighbours are within noise of every RL v3 and random pick.
-- **Reading.** Every search pick looked better than the uniform split on the 64 quick-subset windows and was worse on the rest. With a reward measured on 64 windows, per-block search near the best uniform split fits the quick subset rather than finding a better allocation, and RL v3 fits it more than random sampling does.
+- **Reading.** Five of the six picks looked better than the uniform split on the 64 quick-subset windows (RL v3 seed 1 never found one that did); all six were worse on the held-out windows, four of them with intervals excluding zero. On 64 windows the differences between these configurations are about the size of the measurement noise, so the best of 300 is largely selected on noise. RL v3 picks were not reliably worse than random ones: random seed 0 beat every RL v3 seed, and the other pairs were within noise. B10 cannot separate a too-noisy reward from the possibility that no meaningfully better per-block allocation exists in this grid at 5%; the PPO settings were also not re-tuned for this action space.
+
+## B12 (proposed, not started): RL v4, a dense reward from block output error
+
+B11 is the Qwen2.5-7B transfer study (PR #37), so this proposal is B12.
+
+**Why.** B10 is consistent with the reward being the limit, though it cannot rule out that no better allocation exists in that grid. RL v3 improved steadily on its reward (the quick subset), but the quick subset cannot rank configurations this close: comparing a pick with the uniform split on 64 windows has a standard error of about 0.2%, the size of the gaps searched for, and across the nine B10.4 configurations its ranking is uncorrelated with the held-out ranking. The reward also arrives once, after 22 decisions.
+
+**Proposed reward.** After each block chooses its allocation, the reward is minus that block's output error against the FP16 model, on calibration text (the C4 sequences that already choose the protected channels), not on WikiText-2. Two variants:
+- **Propagated:** the block receives the output of the quantized blocks before it, so errors compound and earlier choices change later rewards. This is a sequential problem, so it is a fair task for RL.
+- **Separable:** the block receives the FP16 input, so its error depends only on its own choice. Then the total is a sum over blocks, and choosing allocations under the budget is a knapsack problem with an exact solution (dynamic programming over the 22 blocks and 9 choices each), with no need for RL. If only this variant ranks well, the honest conclusion is that RL is not needed.
+
+Both proxy objectives can be optimised without RL: the separable one exactly by dynamic programming over integer byte costs (exact for the proxy, not for perplexity), the propagated one by greedy or beam search block by block, since its dynamics are known and deterministic. RL is justified only if it beats both. Perplexity is used only to choose among finished candidates (on validation) and once on test.
+
+### B12.1: does the proxy rank configurations? (no RL; go/no-go)
+
+The nine B10.4 configurations are too close together to test a ranking: their held-out scores span 0.3%, about the noise. So the check uses a set with real spread, all rescored with `window_rescore.py` on full validation (B10.4's nine are reused): the 21 B9.3-02 uniform splits, the six B9.2 search picks (RL v2 and random), and the static allocation. That is about 28 new full-validation evaluations, roughly 1.5 hours on a T4, and no test. The proxy (both variants) is computed for all of them.
+
+The rule, fixed now, is that a variant passes if, on this set, its rank correlation with perplexity on the held-out validation windows (64 to 584) is at least 0.6 and higher than the quick subset's rank correlation on the same set. A pass only licenses B12.2; it is not a result.
+
+### B12.2: search with the passing reward (only if B12.1 passes)
+
+Run three RL seeds and three random-search seeds in the B10 action space with the new reward, plus the exact knapsack solution (separable variant) or greedy and beam search (propagated variant) on the same proxy. Each run proposes its top 5 configurations by the proxy; the one with the lowest perplexity on validation windows 64 to 191 (a selection slice, fixed now) is reported and scored once on test. B12's paired intervals use only windows 192 to 584, which no method selects on. B10's decision rule carries over, against the same uniform split (U = B9.3-03), and "RL helps" also requires beating the non-RL optimisers of the same proxy. The runs and their IDs are registered here before they start.
+
+**Team decision needed.** The block-error measurement adds to what the evaluator returns, a change to the `evaluator.py` contract, and the reward changes `rl/env.py`. Both need a `decision` issue before B12.1 runs.
