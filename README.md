@@ -6,21 +6,29 @@ TinyLlama 1.1B is quantized to 4-bit weights and activations (W4A4): the 154 dec
 
 **Research question:** under a fixed FP16 exception-memory budget, does a joint RL allocation of salient weight channels and activation outliers give lower WikiText-2 perplexity than static-saliency and random allocations?
 
-## Results: RL against matched random search at a 5% budget
+## Results at a 5% budget: a uniform split beats the RL policy
 
-The RL policy starts from the best even split of the budget and moves each block's weight and activation exceptions at most one step up or down the grid. Random search draws from exactly the same choices under the same spending cap. Each search evaluates 300 distinct configurations on a quick slice of the validation split (its first 64 windows), keeps the best one, reports it on the full validation split, and scores that same configuration once on the WikiText-2 test split. Static saliency and uniform W4A4 involve no search. Each searched run uses one seed, and each searched method has three runs. All test rows were scored in one Colab session (T4 GPU, batch size 8). What each run changed is in `docs/EXPERIMENTS.md` (steps B8 and B9).
+**Short answer to the research question: no, not in this setting.** The RL policy beats random search and static saliency, but a uniform split that spends the same memory, the same fractions in every block, beats it on the test split. A second RL design with finer per-block choices around that uniform split did not beat it either. Every number below is generated from committed result rows by the script named next to each table, and a test fails if the README drifts from them. What each run changed is in `docs/EXPERIMENTS.md` (steps B8 to B10).
+
+**Protocol.** RL and random search each evaluate 300 distinct configurations per run (three runs, one seed each); the uniform split is a deterministic sweep of 21. Every method keeps its best configuration on a quick slice of the validation split (its first 64 windows), reports it on the full validation split, and scores it once on the WikiText-2 test split. All rows come from one software environment on a Colab T4 GPU (batch size 8).
+
+### 1. RL against random search and a uniform split of the same memory
+
+The RL policy starts from the best even split on the original grid and moves each block's weight and activation exceptions at most one step up or down. Random search draws from the same choices under the same spending cap. The uniform split row was added afterwards: 21 uniform splits, each with the most exceptions that fit the budget, with the best on the quick slice scored on test.
 
 <!-- b9-table:begin (scripts/b9_table.py) -->
 
 | Method | Test perplexity by seed (0 / 1 / 2) | Test mean | Validation mean | FP16 exceptions used (MiB; budget 24.54) | Configurations evaluated per run |
 |---|---|---|---|---|---|
+| Uniform split that fills the budget (same in every block) | 10.982 | 10.982 | 11.164 | 24.41 | 21 |
 | RL policy, settings frozen after tuning | 11.086 / 11.099 / 11.069 | 11.085 | 11.249 | 24.29 to 24.54 | 300 |
 | Random search, same choices per block | 11.290 / 11.305 / 11.337 | 11.311 | 11.482 | 23.55 to 24.46 | 300 |
 | Static saliency allocation | 11.785 | 11.785 | 11.979 | 24.38 | 1 (no search) |
 | Uniform W4A4, no exceptions | 196.277 | 196.277 | 205.404 | 0.00 | 1 (no search) |
 | FP16, no quantization (reference) | 10.045 | | 10.221 | | |
 
-- Test mean, random search minus RL: 0.226 (validation: 0.233). Worst RL seed 11.099, best random seed 11.290.
+- Uniform split that fills the budget: 0.10% weights and 1.95% activations in every block, chosen from 21 uniform splits. Test 10.982, below every RL seed (best 11.069).
+- The test-mean difference between random search and RL is 0.226 (validation: 0.233). Worst RL seed 11.099, best random seed 11.290.
 - RL seeds not used to choose the settings (1, 2): test mean 11.084.
 - Share of the static-to-FP16 test gap closed: RL 40%, random search 27%.
 - Tuning before the settings were frozen (B8): 9 RL runs, 2614 configurations evaluated in total.
@@ -28,6 +36,7 @@ The RL policy starts from the best even split of the budget and moves each block
 
 Rows (`run_id`; the validation row each test row scores is in its `selected_from`):
 
+- Uniform split that fills the budget (same in every block): `e7936db1` (B9.3-03)
 - RL policy, settings frozen after tuning: `42bdd638` (B9.2-01), `2aeb110c` (B9.2-02), `1e05869e` (B9.2-03)
 - Random search, same choices per block: `d25e346d` (B9.2-04), `03f9ca11` (B9.2-05), `e82fcd5c` (B9.2-06)
 - Static saliency allocation: `0e502ee6` (B9.2-08)
@@ -36,12 +45,47 @@ Rows (`run_id`; the validation row each test row scores is in its `selected_from
 
 <!-- b9-table:end -->
 
-The block above is generated from the committed rows by `scripts/b9_table.py`, and a test fails if it drifts from them.
+`scripts/b9_table.py`
 
-- **RL beats random search on every seed**, on the test split and the validation split.
-- **The RL seeds not used for tuning reach a comparable test mean.** Seed 0 is the tuning run whose settings won; seeds 1 and 2 were not used to choose them.
-- **RL used additional evaluations during tuning,** which random search did not receive. Pooling all three random-search runs still does not reach the best quick-slice score of any single RL run.
-- **Budget use differs slightly.** Two random-search picks left part of the budget unspent (exceptions column).
+- **RL beats random search on every seed**, on the test split and the validation split. The RL seeds not used to choose its settings (1 and 2) reach a comparable test mean.
+- **A uniform split of the same memory beats every RL seed.** Deciding block by block, as the RL policy does, gave no gain over spending the same memory evenly.
+- **RL used additional evaluations during tuning,** which random search did not receive.
+
+### 2. A finer grid around the uniform split
+
+Each block may now keep 0, 0.1% or 0.2% of its weight channels and 1.5%, 1.95% or 2.5% of its activation channels in FP16, around the winning uniform split; the reward is improvement over that split on the quick slice. A weight choice of 0 lets the policy take protection away from blocks that need little of it and spend the memory elsewhere, which a uniform split cannot do. Random search draws from the same choices. Both start from the 21-evaluation uniform sweep, so their cost is shown as 21 + 300. This step was designed after the section 1 test result; no configuration was scored on test more than once. The decision rule was registered before the runs; one condition was added later, as noted.
+
+<!-- b10-table:begin (scripts/b10_table.py) -->
+
+| Method | Test perplexity by seed (0 / 1 / 2) | Validation perplexity by seed | Held-out validation windows: perplexity change against the uniform split (positive = worse), 95% interval | FP16 exceptions used (MiB) | Configurations evaluated per run |
+|---|---|---|---|---|---|
+| Uniform split, 0.10% weights + 1.95% activations in every block | 10.982 | 11.164 | (reference) | 24.41 | 21 |
+| RL policy, finer choices per block | 11.023 / 11.037 / 11.006 | 11.191 / 11.193 / 11.189 | +0.31% [+0.16, +0.46] / +0.29% [+0.12, +0.46] / +0.25% [+0.08, +0.43] | 24.49 to 24.52 | 21 + 300 |
+| Random search, same choices per block | 10.996 / 11.002 / 11.015 | 11.167 / 11.181 / 11.179 | +0.05% [-0.13, +0.25] / +0.18% [+0.01, +0.36] / +0.16% [-0.03, +0.35] | 24.18 to 24.46 | 21 + 300 |
+
+- The decision rule was registered before the runs: the RL policy wins if all three seeds score below 10.982 − 0.030 = 10.952 on test (the uniform split minus the RL v2 seed spread); the uniform split wins if the best RL seed is at or above 10.982. Best RL seed: 11.006. **Uniform split wins.**
+- The amended rule was added after two RL validation scores were seen and before any test score: a win also needs every held-out interval to exclude zero. **Uniform split still wins.** Both RL validation scores seen were worse than the uniform split's, so the amendment could only turn a uniform win into a tie: it could not favour the reported outcome.
+- With the same choices available to both methods, RL does not beat random search (best random seed 10.996).
+- With 600 evaluations instead of 300 (B10.2, validation only), the RL scores are 11.191 / 11.189 / 11.175.
+- RL learned the quick slice: mean quick-slice perplexity of its first 50 evaluations 9.77 to 9.88, of its last 50 9.69 to 9.74; random search 9.83 to 9.90 and 9.85 to 9.89. The uniform split scores 9.659 there.
+- 5 of the 6 picks scored better than the uniform split on the quick slice (the other search never found one that did). 6 of 6 scored worse on the held-out windows, 4 of them by more than the noise (interval above zero).
+- The quick slice is too noisy to rank these configurations: comparing a pick with the uniform split on its 64 windows has a standard error of 0.20% to 0.24%, about the size of the differences searched for. Across the 9 configurations rescored in B10.4, the quick-slice and held-out rankings are unrelated (rank correlation -0.07; nine close configurations, so weak evidence on its own).
+- The intervals use 521 validation windows that no search selected on, resampled in blocks of 10 consecutive windows; test cannot be rescored, so they provide validation evidence rather than intervals on the test gap.
+
+Rows (`run_id`; the validation row each test row scores is in its `selected_from`):
+
+- Uniform split: `e7936db1` (B9.3-03), validation `a2e85e4a` (B9.3-02)
+- RL policy, finer choices per block: `2e7ea5ab` (B10.3-01), `ea4f2731` (B10.3-02), `08b1f0d1` (B10.3-03)
+- Random search, same choices per block: `f4aa5677` (B10.3-04), `c56fd3da` (B10.3-05), `163c7dfe` (B10.3-06)
+- RL policy at 600 evaluations: `e05fdd41` (B10.2-01), `5355b3bb` (B10.2-02), `5118eff2` (B10.2-03)
+- Per-window rescoring: `results/B10.4.jsonl` (B10.4-01 to B10.4-09)
+
+<!-- b10-table:end -->
+
+`scripts/b10_table.py`
+
+- **What went wrong.** The RL policy did learn: its typical choice improved steadily on the quick slice, while random search stayed flat. But on 64 windows, the differences between these configurations are about the size of the noise in measuring them, so the best of 300 is largely selected on noise, and doubling RL's evaluations did not help. RL picks were not reliably worse than random-search picks: one random seed beat every RL seed, and the other pairs were within noise.
+- **What would change it.** Either a less noisy reward, or evidence that a better per-block allocation exists in this grid at all; B10 cannot separate the two. Step B12 in `docs/EXPERIMENTS.md` proposes a test of the first.
 - **Why no greedy search baseline.** Greedy search over measured perplexity needs one full-model evaluation per block per option before it can make a single move. For models above 6B parameters, the scale this project targets, each of those evaluations would be expensive. This project studies settings in which full-model evaluations are scarce.
 
 **Limits.** Quantization is simulated (fake quantization), so there are no deployed memory or latency numbers. The activation exceptions are chosen per token at runtime, which adds a step at inference. TinyLlama 1.1B stands in for larger models because of compute limits. The searched methods use only three seeds.

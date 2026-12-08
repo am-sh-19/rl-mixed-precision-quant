@@ -3,9 +3,9 @@
     python scripts/b9_table.py                  # print the block
     python scripts/b9_table.py --check README.md  # exit 1 if README's block differs from the rows
 
-Every number in the block is computed here from results/B9.2.jsonl (test), the validation rows each test
-row was selected from, results/B8.*.jsonl (tuning cost) and the fp16 reference rows. The README holds the
-block between the two markers below; edit this script, not the README, to change it.
+Every number in the block is computed here from results/B9.2.jsonl and results/B9.3.jsonl (test), the
+validation rows each test row was selected from, results/B8.*.jsonl (tuning cost) and the fp16 reference
+rows. The README holds the block between the two markers below; edit this script, not the README.
 """
 
 from __future__ import annotations
@@ -23,8 +23,9 @@ from score_test import find_val_row
 
 BEGIN, END = "<!-- b9-table:begin (scripts/b9_table.py) -->", "<!-- b9-table:end -->"
 MIB = 2**20
-SEARCHED = ("rl_anchored", "random_anchored")
+SEARCHED = ("rl_anchored", "random_anchored", "uniform_fill")
 ROWS = (  # (method in the rows, label in the table)
+    ("uniform_fill", "Uniform split that fills the budget (same in every block)"),
     ("rl_anchored", "RL policy, settings frozen after tuning"),
     ("random_anchored", "Random search, same choices per block"),
     ("static", "Static saliency allocation"),
@@ -35,8 +36,10 @@ ROWS = (  # (method in the rows, label in the table)
 def _rows(results: Path, committed_only: bool) -> tuple[dict, dict, list[dict]]:
     """Test rows by method (sorted by seed), the committed val row each was selected from, and B8 RL rows."""
     test: dict[str, list[dict]] = {}
-    for r in load_results(results / "B9.2.jsonl"):
-        test.setdefault(r["method"], []).append(r)
+    for step in ("B9.2", "B9.3"):
+        for r in load_results(results / f"{step}.jsonl"):
+            if r["split"] == "test":
+                test.setdefault(r["method"], []).append(r)
     for rows in test.values():
         rows.sort(key=lambda r: r["seed"])
     sources = {r["config"]["meta"]["selected_from"] for rows in test.values() for r in rows}
@@ -81,11 +84,16 @@ def render(results: str | Path = "results", committed_only: bool = True) -> str:
     )
 
     rl, rnd, static = test["rl_anchored"], test["random_anchored"], test["static"][0]["ppl"]
+    uni = test["uniform_fill"][0]
     held_out = [r for r in rl if r["config"]["meta"].get("selected_from_exp_id", "").startswith("B9")]
     gap = static - fp16_test["ppl"]
     out += [
         "",
-        f"- Test mean, random search minus RL: {mean(rnd) - mean(rl):.3f} "
+        f"- Uniform split that fills the budget: {uni['config']['allocs'][0]['weight_frac']:.2%} weights and "
+        f"{uni['config']['allocs'][0]['act_frac']:.2%} activations in every block, chosen from "
+        f"{uni['n_configs_evaluated']} uniform splits. Test {uni['ppl']:.3f}, below every RL seed "
+        f"(best {min(r['ppl'] for r in rl):.3f}).",
+        f"- The test-mean difference between random search and RL is {mean(rnd) - mean(rl):.3f} "
         f"(validation: {mean(src['random_anchored']) - mean(src['rl_anchored']):.3f}). "
         f"Worst RL seed {max(r['ppl'] for r in rl):.3f}, best random seed {min(r['ppl'] for r in rnd):.3f}.",
         f"- RL seeds not used to choose the settings ({', '.join(str(r['seed']) for r in held_out)}): "
@@ -110,9 +118,9 @@ def render(results: str | Path = "results", committed_only: bool = True) -> str:
     return "\n".join(out)
 
 
-def readme_block(text: str) -> str:
-    """The README text from BEGIN to END inclusive."""
-    i, j = text.index(BEGIN), text.index(END) + len(END)
+def readme_block(text: str, begin: str = BEGIN, end: str = END) -> str:
+    """The README text from `begin` to `end` inclusive."""
+    i, j = text.index(begin), text.index(end) + len(end)
     return text[i:j]
 
 
