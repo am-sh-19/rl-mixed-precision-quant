@@ -1066,7 +1066,7 @@ def test_score_test_refuses_a_second_environment_in_one_step(tmp_path: Path):
 
 def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monkeypatch):
     score_test = _import_score_test()
-    monkeypatch.setattr(score_test, "fp16_reference", lambda split: None)
+    monkeypatch.setattr(score_test, "fp16_reference", lambda split, model_id=None: None)
     results = tmp_path / "results"
     row = _committed_val_row(results)
     row["config"]["meta"] |= {"batch_size": 8, "torch": "2.x", "calibration_ids_sha256": "aaa"}

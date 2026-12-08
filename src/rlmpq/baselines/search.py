@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
+from ..config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, ModelSpec, QuantConfig
 from ..evaluator import EvalResult, Evaluator, SalienceStats
 from ..memory import budget_bytes, is_feasible, layer_exception_bytes
 from ..rl.env import ACTIONS, AllocationEnv
@@ -17,7 +17,7 @@ def _cost(cfg_model, w: float, a: float) -> float:
     return layer_exception_bytes(cfg_model, LayerAlloc(w, a))
 
 
-def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
+def static_saliency(sal: SalienceStats, budget_frac: float, spec: ModelSpec = TINYLLAMA) -> QuantConfig:
     """Greedy: repeatedly raise the layer/path with the highest diminishing-returns value per byte.
 
     Each step moves one layer one notch up the weight or activation grid.
@@ -26,7 +26,6 @@ def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
     ``val = s * du / dc``, spreading budget across layers instead of saturating
     a single high-salience path. Stops when nothing affordable remains.
     """
-    spec = QuantConfig.uniform(budget_frac).model
     remaining = budget_bytes(spec, budget_frac)
     wi = [0] * spec.n_layers
     ai = [0] * spec.n_layers
@@ -58,14 +57,15 @@ def static_saliency(sal: SalienceStats, budget_frac: float) -> QuantConfig:
             ai[l] += 1
         remaining -= dc
     allocs = [LayerAlloc(WEIGHT_FRAC_GRID[w], ACT_FRAC_GRID[a]) for w, a in zip(wi, ai, strict=True)]
-    return QuantConfig(budget_frac, allocs, meta={"method": "static"})
+    return QuantConfig(budget_frac, allocs, model=spec, meta={"method": "static"})
 
 
-def random_valid(budget_frac: float, rng: np.random.Generator, min_act_frac: float = 0.0) -> QuantConfig:
+def random_valid(
+    budget_frac: float, rng: np.random.Generator, min_act_frac: float = 0.0, spec: ModelSpec = TINYLLAMA
+) -> QuantConfig:
     """Visit layers in random order; each picks uniformly among actions it can still afford."""
     if min_act_frac not in ACT_FRAC_GRID:
         raise ValueError(f"min_act_frac must be in {ACT_FRAC_GRID}, got {min_act_frac!r}")
-    spec = QuantConfig.uniform(budget_frac).model
     remaining = budget_bytes(spec, budget_frac)
     reserve_unit = _cost(spec, 0.0, min_act_frac) if min_act_frac > 0.0 else 0.0
     if reserve_unit * spec.n_layers > remaining + 1e-6:
@@ -82,7 +82,7 @@ def random_valid(budget_frac: float, rng: np.random.Generator, min_act_frac: flo
     meta: dict = {"method": "random"}
     if min_act_frac > 0.0:
         meta["min_act_frac"] = float(min_act_frac)
-    return QuantConfig(budget_frac, allocs, meta=meta)
+    return QuantConfig(budget_frac, allocs, model=spec, meta=meta)
 
 
 def random_search(
@@ -97,6 +97,7 @@ def random_search(
     """Evaluate n random valid configs on val_subset; return (best_cfg, best_result, all)."""
     if n < 1:
         raise ValueError(f"n must be >= 1, got {n}")
+    spec = getattr(ev, "spec", TINYLLAMA)
     rng = np.random.default_rng(seed)
     trials: list[tuple[QuantConfig, EvalResult]] = []
     seen: set[str] = set()
@@ -104,7 +105,7 @@ def random_search(
     for _ in range(max_attempts):
         if len(trials) >= n:
             break
-        cfg = random_valid(budget_frac, rng, min_act_frac=min_act_frac)
+        cfg = random_valid(budget_frac, rng, min_act_frac=min_act_frac, spec=spec)
         if unique:
             k = cfg.key()
             if k in seen:
@@ -128,6 +129,9 @@ def random_policy_search(
     pace_cap: float | None = None,
     on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
     notches: int = 1,
+    anchor: LayerAlloc | None = None,
+    fine_weight_fracs: tuple[float, ...] | None = None,
+    fine_act_fracs: tuple[float, ...] | None = None,
 ) -> tuple[QuantConfig, EvalResult, list[tuple[QuantConfig, EvalResult]]]:
     """n unique configs from uniformly random rollouts of `AllocationEnv(mode)`: the same action space,
     masks and pace cap as the RL method, with no learning. Returns (best_cfg, best_result, all)."""
@@ -141,6 +145,9 @@ def random_policy_search(
         min_act_frac=min_act_frac,
         pace_cap=pace_cap,
         notches=notches,
+        anchor=anchor,
+        fine_weight_fracs=fine_weight_fracs,
+        fine_act_fracs=fine_act_fracs,
     )
     rng = np.random.default_rng(seed)
     trials: list[tuple[QuantConfig, EvalResult]] = []
@@ -164,21 +171,29 @@ UNIFORM_FILL_STEP = 0.0005  # 0.05%: about one channel of a 2048-wide linear
 
 
 def uniform_fill_weight_fracs(
-    budget_frac: float, min_act_frac: float = 0.0, step: float = UNIFORM_FILL_STEP
+    budget_frac: float,
+    min_act_frac: float = 0.0,
+    step: float = UNIFORM_FILL_STEP,
+    spec: ModelSpec = TINYLLAMA,
 ) -> tuple[float, ...]:
     """Weight fractions 0, step, 2*step, ... up to the largest that still fits with `min_act_frac`."""
     out, k = [], 0
-    while is_feasible(QuantConfig.uniform(budget_frac, round(k * step, 6), min_act_frac)):
+    while is_feasible(QuantConfig.uniform(budget_frac, round(k * step, 6), min_act_frac, model=spec)):
         out.append(round(k * step, 6))
         k += 1
     return tuple(out)
 
 
-def uniform_fill_act_frac(budget_frac: float, weight_frac: float, step: float = UNIFORM_FILL_STEP) -> float:
+def uniform_fill_act_frac(
+    budget_frac: float,
+    weight_frac: float,
+    step: float = UNIFORM_FILL_STEP,
+    spec: ModelSpec = TINYLLAMA,
+) -> float:
     """Largest activation fraction, a multiple of `step`, that a uniform split with `weight_frac` in every
     block can add without exceeding the budget. Off the action grid on purpose: it fills the budget."""
     k = 0
-    while is_feasible(QuantConfig.uniform(budget_frac, weight_frac, round((k + 1) * step, 6))):
+    while is_feasible(QuantConfig.uniform(budget_frac, weight_frac, round((k + 1) * step, 6), model=spec)):
         k += 1
     return round(k * step, 6)
 
@@ -193,15 +208,16 @@ def uniform_fill_search(
     """Uniform splits (the same in every block) that fill the budget: for each weight fraction, the most
     activation exceptions that still fit. Evaluates each on val_subset.
     Returns (best_cfg, best_result, all)."""
+    spec = getattr(ev, "spec", TINYLLAMA)
     if weight_fracs is None:
-        weight_fracs = uniform_fill_weight_fracs(budget_frac, min_act_frac)
+        weight_fracs = uniform_fill_weight_fracs(budget_frac, min_act_frac, spec=spec)
     trials: list[tuple[QuantConfig, EvalResult]] = []
     for w in weight_fracs:
-        if not is_feasible(QuantConfig.uniform(budget_frac, w, min_act_frac)):
+        if not is_feasible(QuantConfig.uniform(budget_frac, w, min_act_frac, model=spec)):
             continue
-        a = uniform_fill_act_frac(budget_frac, w)
-        cfg = QuantConfig.uniform(budget_frac, w, a)
-        cfg = QuantConfig(budget_frac, cfg.allocs, meta={"method": "uniform_fill"})
+        a = uniform_fill_act_frac(budget_frac, w, spec=spec)
+        cfg = QuantConfig.uniform(budget_frac, w, a, model=spec)
+        cfg = QuantConfig(budget_frac, cfg.allocs, model=spec, meta={"method": "uniform_fill"})
         res = ev.evaluate(cfg, split="val_subset")
         trials.append((cfg, res))
         if on_eval is not None:

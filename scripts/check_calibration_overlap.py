@@ -8,13 +8,14 @@ tokenizes differently from the same Wikipedia text in C4, so a reformatted copy 
 "no verbatim overlap", not "decontaminated".
 """
 
+import argparse
 import json
 import sys
 
 import numpy as np
 
-from rlmpq.calib.salience import INDEX_PATH, c4_calibration_batches
-from rlmpq.config import TINYLLAMA
+from rlmpq.calib.salience import c4_calibration_batches, calibration_paths
+from rlmpq.config import MODELS, get_model_spec
 from rlmpq.eval.perplexity import load_token_ids
 
 N = 32
@@ -26,11 +27,17 @@ def grams(a) -> set[bytes]:
 
 
 def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--model", default="tinyllama", help=f"model name or HF id ({', '.join(MODELS)})")
+    a = p.parse_args()
+    spec = get_model_spec(a.model)
+    index_path, _, _, _ = calibration_paths(spec)
+
     from transformers import AutoTokenizer
 
-    tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
+    tok = AutoTokenizer.from_pretrained(spec.hf_id)
     ids, meta = c4_calibration_batches(tok)
-    committed = json.load(open(INDEX_PATH))["ids_sha256"]
+    committed = json.load(open(index_path))["ids_sha256"]
     if meta["ids_sha256"] != committed:
         print(f"calibration ids differ from the committed index ({committed[:16]}...)")
         return 2
