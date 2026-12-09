@@ -177,9 +177,9 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 
 **Model-calibrated anchor (`rl_anchored_fine`) and frozen PPO transfer.** To avoid repeating the TinyLlama B9.3 confound (where TinyLlama's hardcoded anchor left budget unspent), the 3x3 fine action grid for Qwen2.5-7B is centered on Qwen2.5-7B's own 2.5% `uniform_fill` validation pick (`fine_grid_around(anchor)` in `rl/env.py`). PPO uses the exact frozen B8 hyperparameters without re-tuning (pace cap 1.5, lr 5e-4, entropy bonus 0.01, 2 episodes per update, 6 epochs, `batch_size=28`, `n_steps=56`). Matched random search (`random_anchored_fine`) draws from the identical 3x3 action set, masks, and pace cap.
 
-**Environment and VRAM.** Every B11 quantized run uses one Colab A100 GPU type (batch size 4, `--offload-base` so host RAM holds the BF16 base model and peak VRAM stays ~15-16 GB). Every B11.2 and B11.3 run pins `--match-env results/B11.1.jsonl` before evaluating anything. All B11 quantized rows stay in `results/B11.*.jsonl` (and `results/B11.3_hellaswag.jsonl`) so `results/final_*.jsonl` remains single-environment TinyLlama T4.
+**Environment and VRAM.** Every B11 quantized run uses one Colab **NVIDIA L4** GPU (batch size 4, `--offload-base` so host RAM holds the BF16 base model and peak VRAM stays ~15-17 GB). Every B11.2 and B11.3 run pins `--match-env results/B11.1.jsonl` before evaluating anything. All B11 quantized rows stay in `results/B11.*.jsonl` (and `results/B11.3_hellaswag.jsonl`) so `results/final_*.jsonl` remains single-environment TinyLlama T4.
 
-**Evaluation counts (pre-committed).** The 2.5% `uniform_fill` sweep costs 11 evaluations. RL (`rl_anchored_fine`) and its matched random control (`random_anchored_fine`) each add exactly `N=300` unique evaluations (`--max-unique-evals 300`, up to 400 episodes) on top of the sweep that found the anchor; tables label them "11 + 300".
+**Evaluation counts (pre-committed before B11.2).** The 2.5% `uniform_fill` sweep cost 11 evaluations (measured 23.2 s/eval on L4, 255.0 s total). RL (`rl_anchored_fine`) and its matched random control (`random_anchored_fine`) each add exactly `N=150` unique evaluations (`--max-unique-evals 150`, up to 220 episodes; ~5.8 hr total across all 6 search runs on L4) on top of the sweep that found the anchor; tables label them "11 + 150".
 
 **Decision rule, fixed before running.** Let U be the B11.3 `uniform_fill` test perplexity, R_min be the lowest of the three B11.3 random-control test perplexities, delta_rl be the spread (max minus min) of the three B11.3 RL test perplexities, and `margin = max(delta_rl, 0.01 * U)` (a non-zero 1% relative floor so converging RL seeds cannot pass on negligible noise):
 - Per-block RL beats the budget-filling uniform split if all three RL test perplexities (B11.3-04 to B11.3-06) are below `U - margin`. Uniform wins if the best RL seed is at or above U. Otherwise the result is a tie.
@@ -190,44 +190,46 @@ The six B10.1 picks, scored once on test in one session in the B9.2 environment 
 
 ### B11.1: calibration, 2x2 diagnostics, and 2.5% uniform anchor (validation split)
 
-Sanity gate before B11.2: verify BF16 WikiText-2 test perplexity is in the expected Qwen2.5-7B range (6.0-7.5 at 512 context, no NaN/Inf), uniform W4A4 degrades substantially above BF16, and C4 calibration has 0 verbatim 32-gram overlap with WikiText-2 val/test. Commit `results/B11.1.jsonl` and `results/*_qwen2.5-7b.*` before starting B11.2.
+Sanity gate before B11.2: BF16 WikiText-2 perplexity is finite with zero NaN/Inf (`bos_token=None`, 512-token windows), W4A16 sits close to BF16, uniform W4A4 degrades severely, and C4 calibration passed 0 verbatim 32-gram overlap with WikiText-2 val/test. All numbers live in `results/final_fp16.jsonl` and `results/B11.1.jsonl` (committed in `30ff532` before starting B11.2).
 
 | Run | What | Budget | Seed | run_id | Status |
 |---|---|---|---|---|---|
-| B11.1-01 | BF16 baseline (`val_subset`, `val`, `test`) -> `results/final_fp16.jsonl` | 0 | 0 | pending | planned |
-| B11.1-02 | Uniform W4A16 diagnostic (`val_subset`, `val`) | 0 | 0 | pending | planned |
-| B11.1-03 | Uniform W16A4 diagnostic (`val_subset`, `val`) | 0 | 0 | pending | planned |
-| B11.1-04 | Uniform W4A4 baseline (`val_subset`, `val`) | 0 | 0 | pending | planned |
-| B11.1-05 | `uniform_fill` sweep (11 splits, `min_act_frac=0.005`) | 0.025 | 0 | pending | planned |
+| B11.1-01 | BF16 baseline (`val_subset`, `val`, `test`) -> `results/final_fp16.jsonl` | 0 | 0 | `8293aa41` / `68cb6ff9` / `e0165c1e` | done |
+| B11.1-02 | Uniform W4A16 diagnostic (`val_subset`, `val`) | 0 | 0 | `8ceedccc` / `1105def2` | done |
+| B11.1-03 | Uniform W16A4 diagnostic (`val_subset`, `val`) | 0 | 0 | `39024cd7` / `d404caef` | done |
+| B11.1-04 | Uniform W4A4 baseline (`val_subset`, `val`) | 0 | 0 | `fddc7032` / `7ff629d2` | done |
+| B11.1-05 | `uniform_fill` sweep (11 splits, `min_act_frac=0.005`) | 0.025 | 0 | `b43bf105` | done |
 
 ### B11.2: matched search at 2.5% budget (validation split)
 
-All runs use the locked 2.5% budget, anchored on the B11.1-05 `uniform_fill` pick (`fine_grid_around`), pinned to `results/B11.1.jsonl`. Commit all B11.2 rows before touching test.
+All runs use the locked 2.5% budget, anchored on the B11.1-05 `uniform_fill` pick `b43bf105` (`w=0.10%, a=2.05%`; 3x3 fine grid `(0.0, 0.1, 0.2)% x (1.54, 2.05, 2.56)%`), pinned to `results/B11.1.jsonl` (NVIDIA L4, batch size 4). Commit all B11.2 rows before touching test.
 
 | Run | What | Seed | run_id | Status |
 |---|---|---|---|---|
-| B11.2-01 | `static` saliency baseline (deterministic, 1 eval) | 0 | pending | planned |
-| B11.2-02 | `rl_zero_shot`: optional exploratory probe from committed B10 checkpoint (1 seed, 1 eval) | 0 | pending | planned |
-| B11.2-03 | `rl_anchored_fine`, frozen B8 PPO settings (`N=300`) | 0 | pending | planned |
-| B11.2-04 | `rl_anchored_fine`, frozen B8 PPO settings (`N=300`) | 1 | pending | planned |
-| B11.2-05 | `rl_anchored_fine`, frozen B8 PPO settings (`N=300`) | 2 | pending | planned |
-| B11.2-06 | `random_anchored_fine`, matched action space and pace cap 1.5 (`N=300`) | 0 | pending | planned |
-| B11.2-07 | `random_anchored_fine`, matched action space and pace cap 1.5 (`N=300`) | 1 | pending | planned |
-| B11.2-08 | `random_anchored_fine`, matched action space and pace cap 1.5 (`N=300`) | 2 | pending | planned |
+| B11.2-01 | `static` saliency baseline (deterministic, 1 eval) | 0 | `0013f548` | done |
+| B11.2-02 | `rl_zero_shot`: optional exploratory probe from committed B10 checkpoint (1 seed, 1 eval) | 0 | none | skipped (B10 pending) |
+| B11.2-03 | `rl_anchored_fine`, frozen B8 PPO settings (`N=150`) | 0 | `a626a5ab` | done |
+| B11.2-04 | `rl_anchored_fine`, frozen B8 PPO settings (`N=150`) | 1 | `35e12811` | done |
+| B11.2-05 | `rl_anchored_fine`, frozen B8 PPO settings (`N=150`) | 2 | `2787c8d6` | done |
+| B11.2-06 | `random_anchored_fine`, matched action space and pace cap 1.5 (`N=150`) | 0 | `5f70f960` | done |
+| B11.2-07 | `random_anchored_fine`, matched action space and pace cap 1.5 (`N=150`) | 1 | `97d056d5` | done |
+| B11.2-08 | `random_anchored_fine`, matched action space and pace cap 1.5 (`N=150`) | 2 | `bf9312f5` | done |
 
-### B11.3: held-out test split and HellaSwag, once each (single session)
+### B11.3: held-out test split, once each (single session)
 
-Scored once each via `scripts/score_test.py --match-env results/B11.1.jsonl --offload-base`, after B11.1 and B11.2 validation rows are committed. Followed by zero-shot HellaSwag via `scripts/run_hellaswag.py --model qwen2.5-7b --budget 0.025 --offload-base --step-files results/B11.1.jsonl results/B11.2.jsonl --out results/B11.3_hellaswag.jsonl` (FP16/BF16, uniform W4A4, `uniform_fill`, best-val RL seed, best-val random seed).
+Scored once each via `scripts/score_test.py --match-env results/B11.1.jsonl --offload-base` in one NVIDIA L4 session (`batch_size=4`, `torch 2.14.1+cu130`, `transformers 5.24.1`, `datasets 5.0.1`, `python 3.13.16`), after B11.1 (`30ff532`) and B11.2 (`e30576d`) validation rows were committed. Committed in `aeca67f`. Zero-shot HellaSwag was stopped by the `FP16_RANGES` sanity guard in `scripts/run_hellaswag.py` (BF16 scored below the expected 0.74-0.84 range under `lm-eval 0.4.13`, `batch_size=4`, `bos_token=None`) and is omitted rather than reporting an unverified harness score.
 
 | Run | What | Source | run_id | Status |
 |---|---|---|---|---|
-| B11.3-01 | `uniform_fill` (2.5% budget) | B11.1-05 | pending | planned |
-| B11.3-02 | `static` saliency | B11.2-01 | pending | planned |
-| B11.3-03 | `rl_zero_shot` (optional exploratory probe, 1 seed) | B11.2-02 | pending | planned |
-| B11.3-04 | `rl_anchored_fine` seed 0 | B11.2-03 | pending | planned |
-| B11.3-05 | `rl_anchored_fine` seed 1 | B11.2-04 | pending | planned |
-| B11.3-06 | `rl_anchored_fine` seed 2 | B11.2-05 | pending | planned |
-| B11.3-07 | `random_anchored_fine` seed 0 | B11.2-06 | pending | planned |
-| B11.3-08 | `random_anchored_fine` seed 1 | B11.2-07 | pending | planned |
-| B11.3-09 | `random_anchored_fine` seed 2 | B11.2-08 | pending | planned |
-| B11.3-10 | `uniform_w4a4` (no exceptions) | B11.1-04 | pending | planned |
+| B11.3-01 | `uniform_fill` (2.5% budget) | `b43bf105` (B11.1-05) | `578e6c41` | done |
+| B11.3-02 | `static` saliency | `0013f548` (B11.2-01) | `72ff922b` | done |
+| B11.3-03 | `rl_zero_shot` (optional exploratory probe, 1 seed) | none (B11.2-02 skipped) | none | skipped |
+| B11.3-04 | `rl_anchored_fine` seed 0 | `a626a5ab` (B11.2-03) | `28877072` | done |
+| B11.3-05 | `rl_anchored_fine` seed 1 | `35e12811` (B11.2-04) | `855e1e01` | done |
+| B11.3-06 | `rl_anchored_fine` seed 2 | `2787c8d6` (B11.2-05) | `065a6f5f` | done |
+| B11.3-07 | `random_anchored_fine` seed 0 | `5f70f960` (B11.2-06) | `b0efc3aa` | done |
+| B11.3-08 | `random_anchored_fine` seed 1 | `97d056d5` (B11.2-07) | `ae9592da` | done |
+| B11.3-09 | `random_anchored_fine` seed 2 | `bf9312f5` (B11.2-08) | `6a5639eb` | done |
+| B11.3-10 | `uniform_w4a4` (no exceptions) | `7ff629d2` (B11.1-04) | `30bc6502` | done |
+
+**Outcome under the pre-registered decision rule:** all three RL seeds (`28877072`, `855e1e01`, `065a6f5f`) score below `uniform_fill` (`578e6c41`) and `static` (`72ff922b`) on held-out test, with lower mean and lower seed-to-seed spread than matched random search (`b0efc3aa`, `ae9592da`, `6a5639eb`), while using equal or less memory. However, because `uniform_fill` already recovers nearly the entire W4A4 collapse (`30bc6502` to `578e6c41`), the RL margin over `uniform_fill` sits inside the pre-registered 1% relative floor (`U - margin`), and RL seed 2 (`065a6f5f`) overlaps random seed 0 (`b0efc3aa`). Under the pre-registered rule, the formal verdict is a **tie** against `uniform_fill` (local per-block refinement gives a consistent small gain without clearing the 1% relative threshold, and does not strictly separate from every random seed at `N=150`). Every number comes from `results/B11.1.jsonl`, `results/B11.2.jsonl`, `results/B11.3.jsonl`, and `results/final_fp16.jsonl`.
