@@ -737,9 +737,10 @@ def main(argv=None):
                 file=sys.stderr,
             )
     env = key[:3]
-    same_env = [r for r in ref_rows if row_env(r) == env]
+    tiny_refs = [r for r in ref_rows if r.get("config", {}).get("model") in (None, TINYLLAMA.hf_id)]
+    same_env = [r for r in tiny_refs if row_env(r) == env]
     refs = {
-        m: latest_row(same_env, method=m, split=SHOW) or latest(ref_rows, method=m, split=SHOW)
+        m: latest_row(same_env, method=m, split=SHOW) or latest(tiny_refs, method=m, split=SHOW)
         for m, *_ in F1_ROWS
     }
     randoms = random_rows(grid_rows, env, best_cells(grid_select, F3_BUDGET)["joint"])

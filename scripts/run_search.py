@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from rlmpq.baselines.search import random_policy_search, random_search, static_saliency, uniform_fill_search
-from rlmpq.config import QuantConfig
+from rlmpq.config import MODELS, TINYLLAMA, LayerAlloc, QuantConfig, get_model_spec
 from rlmpq.eval.provenance import assert_env_matches, fp16_reference, out_path
 from rlmpq.evaluator import Evaluator, get_evaluator
 from rlmpq.results import RunRecord, load_results
@@ -32,8 +32,14 @@ SEARCH_METHODS = (
     "random_anchored_fine",
     "uniform_fill",
 )
-METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
+METHODS = ("uniform_w4a4", "static", "rl_zero_shot", *SEARCH_METHODS)
 EXP_ID = re.compile(r"[A-C]\d+\.\d+-\d{2}")  # task.step-run, registered in docs/EXPERIMENTS.md
+
+
+def _parse_float_grid(raw: str | None) -> tuple[float, ...] | None:
+    if raw is None:
+        return None
+    return tuple(float(part.strip()) for part in raw.split(",") if part.strip())
 
 
 @dataclass
@@ -46,20 +52,22 @@ class SearchOutcome:
     controller: SearchController
 
 
-def preflight_torch(method: str, final_split: str, final_out: str | Path | None) -> None:
-    """Fail fast before loading TinyLlama if required fp16 reference rows are missing."""
+def preflight_torch(
+    method: str, final_split: str, final_out: str | Path | None, model_id: str = TINYLLAMA.hf_id
+) -> None:
+    """Fail fast before loading the model if required fp16 reference rows are missing."""
     needed = [final_split]
-    if method in SEARCH_METHODS:
+    if method in SEARCH_METHODS or method == "rl_zero_shot":
         for split in ("val_subset", "val"):
             if split not in needed:
                 needed.append(split)
     elif final_split == "test" and final_out is not None and "val" not in needed:
         needed.append("val")
 
-    missing = [split for split in needed if fp16_reference(split) is None]
+    missing = [split for split in needed if fp16_reference(split, model_id=model_id) is None]
     if missing:
         raise SystemExit(
-            f"Missing fp16 reference row(s) in {out_path('fp16')} for {missing}. "
+            f"Missing fp16 reference row(s) in {out_path('fp16')} for {missing} ({model_id}). "
             "Run scripts/run_search.py from the repository root after logging fp16 baselines."
         )
 
@@ -85,13 +93,21 @@ def run_search(
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
     notches: int = 1,
+    anchor: LayerAlloc | None = None,
+    fine_weight_fracs: tuple[float, ...] | None = None,
+    fine_act_fracs: tuple[float, ...] | None = None,
+    zero_shot_ckpt: str | Path | None = None,
+    zero_shot_mode: str = "anchored_fine",
+    zero_shot_source_run_id: str | None = None,
     exp_id: str | None = None,
 ) -> SearchOutcome:
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
         raise ValueError(f"{method} requires min_act_frac=0.0")
-    if notches != 1 and not method.endswith("_anchored"):
+    if notches != 1 and not method.endswith("_anchored") and method != "rl_zero_shot":
         raise ValueError(f"--notches applies only to anchored methods (not _fine), not {method}")
+    if method == "rl_zero_shot" and not zero_shot_ckpt:
+        raise ValueError("rl_zero_shot requires --zero-shot-ckpt")
     if exp_id is not None and not EXP_ID.fullmatch(exp_id):
         raise ValueError(f"experiment ID must look like B8.3-01 (task.step-run), got {exp_id!r}")
 
@@ -107,12 +123,29 @@ def run_search(
     if final_split == "test":
         controller.assert_can_record_test(force_test=force_test)
 
-    is_rl = method.startswith("rl_")
+    spec = controller.spec
+    is_rl = method.startswith("rl_") and method != "rl_zero_shot"
     t0 = time.time()
     if method == "uniform_w4a4":
-        cfg, trials = QuantConfig.uniform(budget), []
+        cfg, trials = QuantConfig.uniform(budget, model=spec), []
     elif method == "static":
-        cfg, trials = static_saliency(controller.ev.salience(), budget), []
+        cfg, trials = static_saliency(controller.ev.salience(), budget, spec=spec), []
+    elif method == "rl_zero_shot":
+        assert zero_shot_ckpt is not None
+        cfg, zs_res = train_ppo.rollout_policy(
+            zero_shot_ckpt,
+            controller.ev,
+            budget,
+            mode=zero_shot_mode,
+            min_act_frac=min_act_frac,
+            pace_cap=pace_cap,
+            notches=notches,
+            anchor=anchor,
+            fine_weight_fracs=fine_weight_fracs,
+            fine_act_fracs=fine_act_fracs,
+            on_eval=controller.record_trial,
+        )
+        trials = [(cfg, zs_res)]
     elif method == "random":
         cfg, _, trials = random_search(
             controller.ev,
@@ -137,6 +170,9 @@ def run_search(
             on_eval=controller.record_trial,
             notches=notches,
             mode=method.removeprefix("random_"),
+            anchor=anchor,
+            fine_weight_fracs=fine_weight_fracs,
+            fine_act_fracs=fine_act_fracs,
         )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
@@ -152,6 +188,9 @@ def run_search(
             ppo_overrides=ppo_overrides,
             pace_cap=pace_cap,
             notches=notches,
+            anchor=anchor,
+            fine_weight_fracs=fine_weight_fracs,
+            fine_act_fracs=fine_act_fracs,
             exp_id=exp_id,
         )
         # Resumed PPO checkpoints load prior trials without calling on_eval; sync unique keys here.
@@ -181,9 +220,34 @@ def run_search(
             meta["pace_cap"] = float(pace_cap)
         if "anchored" in method:
             meta["notches"] = int(notches)
+        if anchor is not None:
+            meta["anchor"] = {"weight_frac": anchor.weight_frac, "act_frac": anchor.act_frac}
+        if fine_weight_fracs is not None:
+            meta["fine_weight_fracs"] = list(fine_weight_fracs)
+        if fine_act_fracs is not None:
+            meta["fine_act_fracs"] = list(fine_act_fracs)
         selected_cfg = replace(selected_cfg, meta=meta)
     else:
-        selected_cfg = cfg
+        meta = dict(cfg.meta)
+        if method == "rl_zero_shot":
+            meta["zero_shot_checkpoint"] = str(zero_shot_ckpt)
+            meta["zero_shot_mode"] = zero_shot_mode
+            if zero_shot_source_run_id is not None:
+                meta["zero_shot_source_run_id"] = zero_shot_source_run_id
+            meta["min_act_frac"] = float(min_act_frac)
+            if zero_shot_mode == "anchored":
+                meta["notches"] = int(notches)
+            if pace_cap is not None:
+                meta["pace_cap"] = float(pace_cap)
+            if anchor is not None:
+                meta["anchor"] = {"weight_frac": anchor.weight_frac, "act_frac": anchor.act_frac}
+            if fine_weight_fracs is not None:
+                meta["fine_weight_fracs"] = list(fine_weight_fracs)
+            if fine_act_fracs is not None:
+                meta["fine_act_fracs"] = list(fine_act_fracs)
+            if trials:
+                meta["best_val_subset_ppl"] = float(trials[0][1].ppl)
+        selected_cfg = replace(cfg, meta=meta)
         val_res = (
             controller.ev.evaluate(selected_cfg, split="val")
             if (final_split == "val" or final_out is not None)
@@ -234,9 +298,15 @@ def run_search(
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--method", choices=METHODS, required=True)
+    p.add_argument("--model", default="tinyllama", help=f"model name or HF id ({', '.join(MODELS)})")
     p.add_argument("--budget", type=float, default=0.05)
     p.add_argument("--evaluator", default="stub", choices=["stub", "torch"])
     p.add_argument("--device", default="cuda", help="torch evaluator only")
+    p.add_argument(
+        "--offload-base",
+        action="store_true",
+        help="keep FP16 base model on CPU RAM (required for 7B+ models on 24 GB GPUs)",
+    )
     p.add_argument("--n", type=int, default=64, help="configs to evaluate (random)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="results/runs.jsonl")
@@ -267,7 +337,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--notches", type=int, default=1, help="max grid steps each block moves from the uniform split"
     )
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
+    p.add_argument("--salience-path", default=None, help="salience JSON forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
+    p.add_argument("--anchor-w", type=float, default=None, help="custom anchor weight_frac (anchored_fine)")
+    p.add_argument("--anchor-a", type=float, default=None, help="custom anchor act_frac (anchored_fine)")
+    p.add_argument("--fine-w-grid", default=None, help="comma-separated 3-point weight grid (anchored_fine)")
+    p.add_argument("--fine-a-grid", default=None, help="comma-separated 3-point act grid (anchored_fine)")
+    p.add_argument("--zero-shot-ckpt", default=None, help="PPO .zip checkpoint for --method rl_zero_shot")
+    p.add_argument(
+        "--zero-shot-mode",
+        default="anchored_fine",
+        choices=["anchored", "anchored_fine"],
+        help="env mode matching --zero-shot-ckpt action space",
+    )
+    p.add_argument(
+        "--zero-shot-source-run-id",
+        default=None,
+        help="committed source run_id of the TinyLlama checkpoint for provenance",
+    )
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
     p.add_argument("--match-env", default=None, help="step file whose GPU, batch, versions to match")
     p.add_argument(
@@ -292,14 +379,28 @@ def main(argv: list[str] | None = None) -> None:
                 f"results/{a.exp_id.split('-')[0]}.jsonl" if a.exp_id else f"results/final_{a.method}.jsonl"
             )
 
+    spec = get_model_spec(a.model)
+    if (a.anchor_w is None) != (a.anchor_a is None):
+        p.error("--anchor-w and --anchor-a must be provided together")
+    anchor = LayerAlloc(a.anchor_w, a.anchor_a) if a.anchor_w is not None else None
+    fine_w = _parse_float_grid(a.fine_w_grid)
+    fine_a = _parse_float_grid(a.fine_a_grid)
+
     if a.evaluator == "torch":
-        preflight_torch(a.method, a.final_split, final_out)
-        ev_kwargs: dict = {"device": a.device, "batch_size": a.batch_size}
+        preflight_torch(a.method, a.final_split, final_out, model_id=spec.hf_id)
+        ev_kwargs: dict = {
+            "device": a.device,
+            "batch_size": a.batch_size,
+            "model": spec,
+            "offload_base": a.offload_base,
+        }
+        if a.salience_path is not None:
+            ev_kwargs["salience_path"] = a.salience_path
         if a.scores_path is not None:
             ev_kwargs["scores_path"] = a.scores_path
         ev = get_evaluator("torch", **ev_kwargs)
     else:
-        ev = get_evaluator("stub")
+        ev = get_evaluator("stub", spec=spec)
     if a.match_env:  # before any evaluation, so a drifted VM spends nothing
         assert_env_matches(ev, load_results(a.match_env, allow_stub=True), a.match_env)
 
@@ -333,6 +434,12 @@ def main(argv: list[str] | None = None) -> None:
         or None,
         pace_cap=a.pace_cap,
         notches=a.notches,
+        anchor=anchor,
+        fine_weight_fracs=fine_w,
+        fine_act_fracs=fine_a,
+        zero_shot_ckpt=a.zero_shot_ckpt,
+        zero_shot_mode=a.zero_shot_mode,
+        zero_shot_source_run_id=a.zero_shot_source_run_id,
         exp_id=a.exp_id,
     )
     rec = outcome.final_rec

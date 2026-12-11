@@ -17,21 +17,29 @@ revision next to the token and calibration hashes; compare only rows that agree 
 (`provenance.assert_one_environment`).
 """
 
+import gc
 import json
 from pathlib import Path
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from ..calib.salience import INDEX_PATH, SALIENCE_PATH, SCORES_PATH, load_channel_scores
-from ..config import TINYLLAMA, QuantConfig
+from ..calib.salience import calibration_paths, load_channel_scores
+from ..config import TINYLLAMA, ModelSpec, QuantConfig
 from ..evaluator import SPLITS, EvalResult, SalienceStats
 from ..memory import REF_TOKENS, exception_bytes
 from ..quant.apply import apply_config
 from ..quant.channels import table_scores
 from ..quant.qlinear import QuantLinear
 from .perplexity import SEQ_LEN, load_token_ids, wikitext2_eval
-from .provenance import assert_same_tokens, environment, eval_meta, fp16_reference, model_revision
+from .provenance import (
+    assert_same_tokens,
+    bos_policy_for,
+    environment,
+    eval_meta,
+    fp16_reference,
+    model_revision,
+)
 
 
 def stored_exception_bytes(model: torch.nn.Module) -> int:
@@ -49,23 +57,34 @@ class TorchEvaluator:
     def __init__(
         self,
         device: str = "cuda",
-        salience_path: str = SALIENCE_PATH,
-        scores_path: str = SCORES_PATH,
+        salience_path: str | None = None,
+        scores_path: str | None = None,
         batch_size: int = 8,
+        model: ModelSpec = TINYLLAMA,
+        offload_base: bool = False,
     ):
+        default_index, default_scores, _, default_salience = calibration_paths(model)
+        salience_path = salience_path or default_salience
+        scores_path = scores_path or default_scores
+        self.spec = model
         self.device, self.batch_size, self.salience_path = device, batch_size, salience_path
-        self.tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
-        self.base = AutoModelForCausalLM.from_pretrained(TINYLLAMA.hf_id, torch_dtype=torch.float16)
-        self.base = self.base.to(device).eval()
+        self.offload_base = bool(offload_base)
+        self.tok = AutoTokenizer.from_pretrained(model.hf_id)
+        torch_dtype = getattr(torch, model.dtype)
+        self.base = AutoModelForCausalLM.from_pretrained(model.hf_id, torch_dtype=torch_dtype)
+        # When offload_base=True (e.g. 7B+ models on L4/A100), keep the base weights in host RAM
+        # and quantize each config directly onto `device` so only one copy lives in GPU VRAM.
+        self.base = self.base.eval() if self.offload_base else self.base.to(device).eval()
         gpu = torch.cuda.get_device_name(torch.device(device)) if device.startswith("cuda") else device
-        self.env = {**environment(), "gpu": gpu, "model_revision": model_revision(TINYLLAMA.hf_id)}
+        self.env = {**environment(), "gpu": gpu, "model_revision": model_revision(model.hf_id)}
+        self.bos_policy = bos_policy_for(self.tok)
         self.scores_fn = table_scores(load_channel_scores(scores_path))
         # which calibration draw produced the scores: written next to the scores by run_calibration.py
-        index = Path(scores_path).with_name(Path(INDEX_PATH).name)
+        index = Path(scores_path).with_name(Path(default_index).name)
         self.calibration_sha = json.loads(index.read_text())["ids_sha256"] if index.exists() else None
         self._cache: dict[tuple[str, str], EvalResult] = {}
         self._last: tuple[str, torch.nn.Module] | None = None
-        self._refs = {s: fp16_reference(s) for s in SPLITS}  # token-hash check on every split, test too
+        self._refs = {s: fp16_reference(s, model_id=model.hf_id) for s in SPLITS}
         for split in SPLITS:
             if split != "test":  # tokenize once, outside every evaluation (test only when first asked)
                 load_token_ids(self.tok, split)
@@ -92,7 +111,11 @@ class TorchEvaluator:
         key = cfg.key()
         if self._last is None or self._last[0] != key:
             self._last = None  # free the previous model before building the next
-            self._last = (key, apply_config(self.base, cfg, self.scores_fn))
+            if self.offload_base and self.device.startswith("cuda"):
+                gc.collect()
+                torch.cuda.empty_cache()
+            target = self.device if self.offload_base else None
+            self._last = (key, apply_config(self.base, cfg, self.scores_fn, target_device=target))
         return self._last[1]
 
     def evaluate(self, cfg: QuantConfig, split: str = "val_subset") -> EvalResult:
@@ -117,7 +140,13 @@ class TorchEvaluator:
                 "cfg_key": cfg.key(),
                 "calibration_ids_sha256": self.calibration_sha,
                 # protocol, token counts and hash, GPU, library versions, batch size, model revision
-                **eval_meta(res, self.batch_size, self.env),
+                **eval_meta(
+                    res,
+                    self.batch_size,
+                    self.env,
+                    dtype=self.spec.dtype,
+                    bos_policy=self.bos_policy,
+                ),
             },
         )
         self._cache[cache_key] = out

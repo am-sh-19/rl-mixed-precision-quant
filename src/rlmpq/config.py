@@ -37,6 +37,7 @@ class ModelSpec:
     hf_id: str
     n_layers: int
     linears: tuple[LinearShape, ...]  # the quantized linears inside ONE decoder block
+    dtype: str = "float16"  # 2-byte compute/storage dtype ("float16" or "bfloat16")
 
     @property
     def params_per_layer(self) -> int:
@@ -63,6 +64,47 @@ TINYLLAMA = ModelSpec(
         LinearShape("down_proj", 5632, 2048),
     ),
 )
+
+# Qwen2.5-7B: 28 blocks, hidden 3584, MLP 18944, GQA with 4 KV heads x 128 dims (bias on QKV).
+# Native bfloat16 (prevents float16 activation overflow on >65,504 spikes; same 2 B/param storage).
+# Embeddings and lm_head stay full 16-bit precision and are outside the budget.
+QWEN25_7B = ModelSpec(
+    hf_id="Qwen/Qwen2.5-7B",
+    n_layers=28,
+    linears=(
+        LinearShape("q_proj", 3584, 3584),
+        LinearShape("k_proj", 3584, 512),
+        LinearShape("v_proj", 3584, 512),
+        LinearShape("o_proj", 3584, 3584),
+        LinearShape("gate_proj", 3584, 18944),
+        LinearShape("up_proj", 3584, 18944),
+        LinearShape("down_proj", 18944, 3584),
+    ),
+    dtype="bfloat16",
+)
+
+MODELS: dict[str, ModelSpec] = {
+    "tinyllama": TINYLLAMA,
+    "qwen2.5-7b": QWEN25_7B,
+}
+
+
+def get_model_spec(name: str) -> ModelSpec:
+    """Resolve a short name ('tinyllama', 'qwen2.5-7b') or Hugging Face model ID."""
+    if name in MODELS:
+        return MODELS[name]
+    for spec in MODELS.values():
+        if spec.hf_id == name:
+            return spec
+    raise ValueError(f"unknown model {name!r}; expected one of {sorted(MODELS)}")
+
+
+def model_slug(spec: ModelSpec) -> str:
+    """Short filesystem-safe identifier for `spec` (e.g. 'tinyllama', 'qwen2.5-7b')."""
+    for slug, registered in MODELS.items():
+        if registered.hf_id == spec.hf_id:
+            return slug
+    return spec.hf_id.rsplit("/", 1)[-1].lower()
 
 
 @dataclass(frozen=True)
@@ -109,11 +151,11 @@ class QuantConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> "QuantConfig":
-        if d["model"] != TINYLLAMA.hf_id:
-            raise ValueError(f"unknown model {d['model']}")
+        spec = get_model_spec(d["model"])
         return cls(
             budget_frac=d["budget_frac"],
             allocs=[LayerAlloc(**a) for a in d["allocs"]],
+            model=spec,
             w_bits=d.get("w_bits", 4),
             a_bits=d.get("a_bits", 4),
             group_size=d.get("group_size", 128),
