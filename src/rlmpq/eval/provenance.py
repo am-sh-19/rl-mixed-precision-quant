@@ -96,3 +96,21 @@ def environment() -> dict:
         "python": platform.python_version(),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
     }
+
+
+ENV_KEYS = ("gpu", "batch_size", "torch", "transformers", "datasets", "python")
+
+
+def evaluator_env(ev) -> dict:
+    """The ENV_KEYS an evaluator will record, read before it evaluates anything (all None for the stub)."""
+    env = getattr(ev, "env", None) or {}
+    return {k: getattr(ev, "batch_size", None) if k == "batch_size" else env.get(k) for k in ENV_KEYS}
+
+
+def assert_env_matches(ev, rows: list[dict], what: str) -> None:
+    """Exit before any evaluation unless `ev` runs in the environment every row in `rows` recorded."""
+    now = evaluator_env(ev)
+    for r in rows:
+        prev = {k: r.get("config", {}).get("meta", {}).get(k) for k in ENV_KEYS}
+        if prev != now:
+            raise SystemExit(f"{what} ({r.get('run_id')}) was scored in {prev}; this evaluator is {now}")

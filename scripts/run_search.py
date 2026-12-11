@@ -13,15 +13,25 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from rlmpq.baselines.search import random_policy_search, random_search, static_saliency
+from rlmpq.baselines.search import random_policy_search, random_search, static_saliency, uniform_fill_search
 from rlmpq.config import QuantConfig
-from rlmpq.eval.provenance import fp16_reference, out_path
+from rlmpq.eval.provenance import assert_env_matches, fp16_reference, out_path
 from rlmpq.evaluator import Evaluator, get_evaluator
-from rlmpq.results import RunRecord
+from rlmpq.results import RunRecord, load_results
 from rlmpq.rl import train_ppo
 from rlmpq.rl.controller import SearchController
 
-SEARCH_METHODS = ("random", "rl_joint", "rl_weight_only", "rl_act_only", "rl_anchored", "random_anchored")
+SEARCH_METHODS = (
+    "random",
+    "rl_joint",
+    "rl_weight_only",
+    "rl_act_only",
+    "rl_anchored",
+    "random_anchored",
+    "rl_anchored_fine",
+    "random_anchored_fine",
+    "uniform_fill",
+)
 METHODS = ("uniform_w4a4", "static", *SEARCH_METHODS)
 EXP_ID = re.compile(r"[A-C]\d+\.\d+-\d{2}")  # task.step-run, registered in docs/EXPERIMENTS.md
 
@@ -80,8 +90,8 @@ def run_search(
     """Execute one search/baseline method through `SearchController` and record final results."""
     if method in ("static", "uniform_w4a4", "rl_weight_only") and min_act_frac > 0.0:
         raise ValueError(f"{method} requires min_act_frac=0.0")
-    if notches != 1 and not method.endswith("anchored"):
-        raise ValueError(f"--notches applies only to anchored methods, not {method}")
+    if notches != 1 and not method.endswith("_anchored"):
+        raise ValueError(f"--notches applies only to anchored methods (not _fine), not {method}")
     if exp_id is not None and not EXP_ID.fullmatch(exp_id):
         raise ValueError(f"experiment ID must look like B8.3-01 (task.step-run), got {exp_id!r}")
 
@@ -112,7 +122,11 @@ def run_search(
             on_eval=controller.record_trial,
             min_act_frac=min_act_frac,
         )
-    elif method == "random_anchored":
+    elif method == "uniform_fill":
+        cfg, _, trials = uniform_fill_search(
+            controller.ev, budget, on_eval=controller.record_trial, min_act_frac=min_act_frac
+        )
+    elif method in ("random_anchored", "random_anchored_fine"):
         cfg, _, trials = random_policy_search(
             controller.ev,
             budget,
@@ -122,6 +136,7 @@ def run_search(
             pace_cap=pace_cap,
             on_eval=controller.record_trial,
             notches=notches,
+            mode=method.removeprefix("random_"),
         )
     elif is_rl:
         cfg, _, trials = train_ppo.train(
@@ -162,9 +177,9 @@ def run_search(
             meta["n_episodes"] = len(trials)
             if ppo_overrides:
                 meta["ppo_overrides"] = dict(ppo_overrides)
-        if pace_cap is not None and (is_rl or method == "random_anchored"):
+        if pace_cap is not None and (is_rl or method.startswith("random_anchored")):
             meta["pace_cap"] = float(pace_cap)
-        if method.endswith("anchored"):
+        if "anchored" in method:
             meta["notches"] = int(notches)
         selected_cfg = replace(selected_cfg, meta=meta)
     else:
@@ -254,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-size", type=int, default=8, help="batch size forwarded to TorchEvaluator")
     p.add_argument("--scores-path", default=None, help="channel scores npz forwarded to TorchEvaluator")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
+    p.add_argument("--match-env", default=None, help="step file whose GPU, batch, versions to match")
     p.add_argument(
         "--exp-id",
         default=None,
@@ -284,6 +300,8 @@ def main(argv: list[str] | None = None) -> None:
         ev = get_evaluator("torch", **ev_kwargs)
     else:
         ev = get_evaluator("stub")
+    if a.match_env:  # before any evaluation, so a drifted VM spends nothing
+        assert_env_matches(ev, load_results(a.match_env, allow_stub=True), a.match_env)
 
     outcome = run_search(
         ev,
