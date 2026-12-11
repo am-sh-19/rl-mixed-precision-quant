@@ -40,28 +40,33 @@ class QuantLinear(nn.Module):
         w_bits: int = 4,
         a_bits: int = 4,
         group_size: int = 128,
+        device: torch.device | str | None = None,
     ):
         super().__init__()
         self.a_bits = a_bits
         self.in_features = linear.in_features
         self.set_activation_path(act_frac)
+        target_dev = linear.weight.device if device is None else torch.device(device)
         idx = torch.empty(0, dtype=torch.long) if weight_idx is None else torch.as_tensor(weight_idx).long()
-        idx = idx.to(linear.weight.device)
+        idx = idx.to(target_dev)
         if len(idx) and w_bits >= FULL_PRECISION_BITS:
             raise ValueError(
                 "protected channels need quantized weights (w_bits < 16): nothing to protect otherwise"
             )
         with torch.no_grad():
-            weight = linear.weight.detach()
+            src_weight = linear.weight.detach()
+            if src_weight.device != target_dev:
+                src_weight = src_weight.to(target_dev)
             if w_bits < FULL_PRECISION_BITS:
-                weight = quantize_weight_per_group(weight, w_bits, group_size, protect=idx)
+                weight = quantize_weight_per_group(src_weight, w_bits, group_size, protect=idx)
             else:
-                weight = weight.clone()  # own the buffer; the quantizer already returns a new tensor
+                weight = src_weight.clone()  # own the buffer; the quantizer already returns a new tensor
             self.register_buffer("weight", weight)
             # the allocated sidecar, counted by exception_bytes(); the forward uses the dense weight above
+            sidecar_dtype = torch.bfloat16 if src_weight.dtype == torch.bfloat16 else torch.float16
             self.register_buffer("weight_idx", idx.to(torch.int32))
-            self.register_buffer("weight_sidecar", linear.weight.detach()[:, idx].half())
-            bias = linear.bias.detach().clone() if linear.bias is not None else None
+            self.register_buffer("weight_sidecar", src_weight[:, idx].to(sidecar_dtype))
+            bias = linear.bias.detach().to(target_dev).clone() if linear.bias is not None else None
             self.register_buffer("bias", bias)
 
     def set_activation_path(

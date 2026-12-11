@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..config import TINYLLAMA, ModelSpec, model_slug
 from ..eval.perplexity import ids_sha256
 
 if TYPE_CHECKING:  # evaluator will import calib (TorchEvaluator, A5): import it only for typing here
@@ -38,6 +39,19 @@ INDEX_PATH = "results/calib_c4_index.json"
 SCORES_PATH = "results/channel_scores_tinyllama.npz"
 OUTLIERS_PATH = "results/act_outliers_tinyllama.json"
 SALIENCE_PATH = "results/salience_tinyllama.json"
+
+
+def calibration_paths(spec: ModelSpec = TINYLLAMA) -> tuple[str, str, str, str]:
+    """Return `(index_path, scores_path, outliers_path, salience_path)` for `spec`."""
+    if spec.hf_id == TINYLLAMA.hf_id:
+        return INDEX_PATH, SCORES_PATH, OUTLIERS_PATH, SALIENCE_PATH
+    slug = model_slug(spec)
+    return (
+        f"results/calib_c4_index_{slug}.json",
+        f"results/channel_scores_{slug}.npz",
+        f"results/act_outliers_{slug}.json",
+        f"results/salience_{slug}.json",
+    )
 
 
 def sample_calibration_windows(
@@ -105,10 +119,12 @@ def top_share(v: np.ndarray, frac: float = 0.01) -> float:
     return float(np.sort(v)[-k:].sum() / max(v.sum(), 1e-30))
 
 
-def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
+def collect(
+    model, ids: np.ndarray, batch_size: int = 8, block_linears: frozenset[str] | None = None
+) -> CalibrationResult:
     """Run the calibration windows through an FP16 model, hooking every block-linear input.
 
-    The model is not modified. For each of the 154 linears: per-input-channel mean|x| (and the
+    The model is not modified. For each block linear: per-input-channel mean|x| (and the
     AWQ-style score), the top-1% channel share, max/median over channels, and the mean per-token
     max/mean ratio (what a per-token 4-bit scale pays for the largest activation).
     """
@@ -118,6 +134,7 @@ def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
     from ..quant.apply import BLOCK_LINEARS
     from ..quant.channels import weight_norm_scores
 
+    target_linears = BLOCK_LINEARS if block_linears is None else block_linears
     acc: dict[str, dict] = {}
     hooks = []
 
@@ -132,7 +149,7 @@ def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
         return hook
 
     for key, module in model.named_modules():
-        if key.rsplit(".", 1)[-1] in BLOCK_LINEARS and isinstance(module, torch.nn.Linear):
+        if key.rsplit(".", 1)[-1] in target_linears and isinstance(module, torch.nn.Linear):
             device = module.weight.device
             acc[key] = {
                 "sum": torch.zeros(module.in_features, device=device),
@@ -177,15 +194,18 @@ def collect(model, ids: np.ndarray, batch_size: int = 8) -> CalibrationResult:
     return CalibrationResult(scores, mean_abs, outliers, stats)
 
 
-def save_calibration(result: CalibrationResult, meta: dict, root: str = ".") -> None:
+def save_calibration(
+    result: CalibrationResult, meta: dict, root: str = ".", spec: ModelSpec = TINYLLAMA
+) -> None:
     root_p = Path(root)
     (root_p / "results").mkdir(parents=True, exist_ok=True)
+    index_path, scores_path, outliers_path, salience_path = calibration_paths(spec)
     arrays = {f"score:{k}": v for k, v in result.channel_scores.items()}
     arrays.update({f"actmean:{k}": v for k, v in result.act_mean_abs.items()})
-    np.savez_compressed(root_p / SCORES_PATH, **arrays)
-    (root_p / INDEX_PATH).write_text(json.dumps(meta, indent=1))
-    (root_p / OUTLIERS_PATH).write_text(json.dumps(result.outliers, indent=1, sort_keys=True))
-    result.stats.save(root_p / SALIENCE_PATH)
+    np.savez_compressed(root_p / scores_path, **arrays)
+    (root_p / index_path).write_text(json.dumps(meta, indent=1))
+    (root_p / outliers_path).write_text(json.dumps(result.outliers, indent=1, sort_keys=True))
+    result.stats.save(root_p / salience_path)
 
 
 def load_channel_scores(path: str = SCORES_PATH, kind: str = "score") -> dict[str, np.ndarray]:

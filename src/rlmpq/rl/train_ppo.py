@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from ..config import QuantConfig
+from ..config import TINYLLAMA, LayerAlloc, ModelSpec, QuantConfig, model_slug
 from ..evaluator import EvalResult, Evaluator
 from .env import AllocationEnv
 
@@ -48,6 +48,7 @@ def _checkpoint_paths(
     min_act_frac: float = 0.0,
     notches: int = 1,
     exp_id: str | None = None,
+    spec: ModelSpec = TINYLLAMA,
 ) -> tuple[Path, Path]:
     """Checkpoint files for one run. With an experiment ID the name is the ID, so runs that differ only in
     settings the name does not encode (pace cap, PPO settings) never resume each other."""
@@ -56,9 +57,30 @@ def _checkpoint_paths(
     else:
         ma_tag = f"_ma{int(round(min_act_frac * 10000))}" if min_act_frac > 0.0 else ""
         n_tag = f"_n{notches}" if notches != 1 else ""
-        stem = f"ppo_{evaluator_name}_{mode}_b{int(round(budget_frac * 100))}{ma_tag}{n_tag}_s{seed}"
+        m_tag = f"_{model_slug(spec)}" if spec.hf_id != TINYLLAMA.hf_id else ""
+        pct = round(budget_frac * 100, 6)
+        b_tag = f"b{int(round(pct))}" if float(pct).is_integer() else f"bp{int(round(budget_frac * 10000))}"
+        stem = f"ppo_{evaluator_name}{m_tag}_{mode}_{b_tag}{ma_tag}{n_tag}_s{seed}"
     ckpt_dir = Path(checkpoint_dir)
     return ckpt_dir / f"{stem}.zip", ckpt_dir / f"{stem}_state.json"
+
+
+def _run_spec(
+    spec: ModelSpec,
+    budget_frac: float,
+    mode: str,
+    anchor: LayerAlloc | None,
+    fine_weight_fracs: tuple[float, ...] | None,
+    fine_act_fracs: tuple[float, ...] | None,
+) -> dict:
+    return {
+        "model": spec.hf_id,
+        "budget_frac": float(budget_frac),
+        "mode": mode,
+        "anchor": None if anchor is None else [anchor.weight_frac, anchor.act_frac],
+        "fine_weight_fracs": None if fine_weight_fracs is None else list(fine_weight_fracs),
+        "fine_act_fracs": None if fine_act_fracs is None else list(fine_act_fracs),
+    }
 
 
 def _save_state(
@@ -67,11 +89,13 @@ def _save_state(
     unique_keys: set[str],
     best_cfg: QuantConfig | None,
     trials: list[tuple[QuantConfig, EvalResult]],
+    run_spec: dict | None = None,
 ) -> None:
     state_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "episodes_done": episodes_done,
         "unique_keys": sorted(unique_keys),
+        "run_spec": run_spec,
         "best_cfg": best_cfg.to_dict() if best_cfg is not None else None,
         "trials": [
             {
@@ -92,8 +116,15 @@ def _save_state(
 
 def _load_state(
     state_path: Path,
+    expected_spec: dict | None = None,
 ) -> tuple[int, set[str], QuantConfig | None, EvalResult | None, list[tuple[QuantConfig, EvalResult]]]:
     data = json.loads(state_path.read_text())
+    saved_spec = data.get("run_spec")
+    if expected_spec is not None and saved_spec is not None and saved_spec != expected_spec:
+        raise ValueError(
+            f"checkpoint {state_path} was saved for {saved_spec}, not {expected_spec}; "
+            "use a clean checkpoint_dir or a new exp_id"
+        )
     episodes_done = int(data.get("episodes_done", 0))
     unique_keys = set(data.get("unique_keys", []))
     trials: list[tuple[QuantConfig, EvalResult]] = []
@@ -168,6 +199,9 @@ def train(
     ppo_overrides: dict | None = None,
     pace_cap: float | None = None,
     notches: int = 1,
+    anchor: LayerAlloc | None = None,
+    fine_weight_fracs: tuple[float, ...] | None = None,
+    fine_act_fracs: tuple[float, ...] | None = None,
     exp_id: str | None = None,
     ppo_cls=None,
     masker_cls=None,
@@ -189,6 +223,8 @@ def train(
     ckpt_state: Path | None = None
     has_checkpoint = False
 
+    spec = getattr(evaluator, "spec", TINYLLAMA)
+    expected_spec = _run_spec(spec, budget_frac, mode, anchor, fine_weight_fracs, fine_act_fracs)
     if checkpoint_dir is not None:
         ckpt_zip, ckpt_state = _checkpoint_paths(
             checkpoint_dir,
@@ -199,9 +235,12 @@ def train(
             min_act_frac=min_act_frac,
             notches=notches,
             exp_id=exp_id,
+            spec=spec,
         )
         if ckpt_state.exists():
-            episodes_done, unique_keys, best_cfg, best_res, trials = _load_state(ckpt_state)
+            episodes_done, unique_keys, best_cfg, best_res, trials = _load_state(
+                ckpt_state, expected_spec=expected_spec
+            )
             has_checkpoint = ckpt_zip.exists()
             if best_cfg is not None and (
                 episodes_done >= episodes
@@ -225,7 +264,7 @@ def train(
         tmp_zip = ckpt_zip.with_name(f"{ckpt_zip.stem}.tmp.zip")
         model_ref[0].save(str(tmp_zip))
         tmp_zip.replace(ckpt_zip)
-        _save_state(ckpt_state, episodes_done, unique_keys, best_cfg, trials)
+        _save_state(ckpt_state, episodes_done, unique_keys, best_cfg, trials, run_spec=expected_spec)
 
     def _on_episode_eval(cfg: QuantConfig, res: EvalResult) -> None:
         nonlocal episodes_done, best_cfg, best_res
@@ -250,6 +289,9 @@ def train(
         reward_scale=effective_reward_scale,
         pace_cap=pace_cap,
         notches=notches,
+        anchor=anchor,
+        fine_weight_fracs=fine_weight_fracs,
+        fine_act_fracs=fine_act_fracs,
     )
     masked_env = masker_cls(env, lambda e: e.action_masks())
     remaining_episodes = max(1, episodes - episodes_done)
@@ -287,3 +329,80 @@ def train(
     if best_cfg is None or best_res is None:
         raise RuntimeError("PPO training completed zero episodes")
     return best_cfg, best_res, trials
+
+
+def rollout_policy(
+    checkpoint_zip: str | Path,
+    evaluator: Evaluator,
+    budget_frac: float,
+    *,
+    mode: str = "anchored_fine",
+    min_act_frac: float = 0.0,
+    pace_cap: float | None = None,
+    notches: int = 1,
+    anchor: LayerAlloc | None = None,
+    fine_weight_fracs: tuple[float, ...] | None = None,
+    fine_act_fracs: tuple[float, ...] | None = None,
+    deterministic: bool = True,
+    allow_shifted_anchor: bool = False,
+    on_eval: Callable[[QuantConfig, EvalResult], None] | None = None,
+    ppo_cls=None,
+) -> tuple[QuantConfig, EvalResult]:
+    """Zero-shot transfer rollout of a trained MaskablePPO checkpoint on another model's AllocationEnv.
+
+    Uses the checkpoint's policy with action masking and zero gradient updates (1 evaluation). The policy's
+    observation and action spaces must match the target environment (e.g. a Discrete(9) RL v3 checkpoint on
+    `anchored_fine`, or a Discrete(25) RL v2 checkpoint on `anchored`). In `anchored_fine`, refuses silent
+    action-index misalignment when `anchor` does not sit at the center `(1, 1)` of the 3x3 grid unless
+    `allow_shifted_anchor=True`."""
+    ckpt = Path(checkpoint_zip)
+    if not ckpt.exists():
+        raise FileNotFoundError(f"PPO checkpoint not found: {ckpt}")
+    if ppo_cls is None:
+        ppo_cls, _ = _resolve_rl_classes(None, object)
+    env = AllocationEnv(
+        evaluator,
+        budget_frac,
+        mode=mode,
+        ref_ppl=1.0,
+        on_eval=on_eval,
+        min_act_frac=min_act_frac,
+        pace_cap=pace_cap,
+        notches=notches,
+        anchor=anchor,
+        fine_weight_fracs=fine_weight_fracs,
+        fine_act_fracs=fine_act_fracs,
+    )
+    if (
+        mode == "anchored_fine"
+        and not allow_shifted_anchor
+        and env._anchor is not None
+        and env._w_fracs is not None
+        and env._a_fracs is not None
+        and (env._w_fracs[1] != env._anchor.weight_frac or env._a_fracs[1] != env._anchor.act_frac)
+    ):
+        raise ValueError(
+            f"anchor {env._anchor} is not centered in 3x3 grid ({env._w_fracs}, {env._a_fracs}); "
+            "action index 4 would not mean 'hold anchor' under zero-shot transfer "
+            "(pass allow_shifted_anchor=True to override)"
+        )
+    model = ppo_cls.load(str(ckpt))
+    if model.action_space != env.action_space:
+        raise ValueError(
+            f"checkpoint action_space {model.action_space} != env action_space {env.action_space} "
+            f"(mode={mode!r}; use a matching checkpoint or mode)"
+        )
+    if model.observation_space != env.observation_space:
+        raise ValueError(
+            f"checkpoint observation_space {model.observation_space} "
+            f"!= env observation_space {env.observation_space}"
+        )
+    obs, _ = env.reset()
+    done = False
+    info: dict = {}
+    while not done:
+        mask = env.action_masks()
+        action, _ = model.predict(obs, action_masks=mask, deterministic=deterministic)
+        obs, _, terminated, truncated, info = env.step(int(action))
+        done = bool(terminated or truncated)
+    return info["cfg"], info["result"]

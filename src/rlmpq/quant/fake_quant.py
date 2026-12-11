@@ -45,12 +45,14 @@ def quantize_weight_per_group(
         empty = drop.all(-1, keepdim=True)  # every channel of the group is protected: nothing to scale
         wmin, wmax = wmin.masked_fill(empty, 0.0), wmax.masked_fill(empty, 0.0)
     rng = wmax - wmin
+    scale_dtype = torch.bfloat16 if w.dtype == torch.bfloat16 else torch.float16
+    scale_max = float(torch.finfo(scale_dtype).max)
     scale = torch.where(rng > 0, rng / qmax, torch.ones_like(rng))  # constant group: any scale is exact
-    scale = scale.half().float()
-    # Real-valued FP16 zero-point: wmin maps to level 0. The clamp keeps it finite for a group far from
+    scale = scale.to(scale_dtype).float()
+    # Real-valued 16-bit zero-point: wmin maps to level 0. The clamp keeps it finite for a group far from
     # zero with a tiny range (it saturates, so that group quantizes poorly but never becomes inf);
     # it never binds for zero-centred weights, so results are unchanged there.
-    zero = (-wmin / scale).clamp(-FP16_MAX, FP16_MAX).half().float()
+    zero = (-wmin / scale).clamp(-scale_max, scale_max).to(scale_dtype).float()
     q = wg / scale  # promotes to fp32: the only full-size temporary, then updated in place
     q.add_(zero).round_().clamp_(0, qmax).sub_(zero).mul_(scale)
     out = q.reshape(out_features, in_features).to(w.dtype)

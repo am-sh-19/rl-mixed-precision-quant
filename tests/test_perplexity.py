@@ -168,7 +168,9 @@ def test_quantized_test_row_needs_an_fp16_test_reference_before_the_model_loads(
 
     mod = _load_script()
     monkeypatch.setattr(mod, "TEST_DEFERRED", set())  # as after the quantizer is frozen
-    monkeypatch.setattr(mod, "fp16_reference", lambda split: None if split == "test" else {"run_id": "x"})
+    monkeypatch.setattr(
+        mod, "fp16_reference", lambda split, model_id=None: None if split == "test" else {"run_id": "x"}
+    )
     monkeypatch.setitem(sys.modules, "transformers", None)  # reaching the model load fails differently
     argv = ["run_baselines.py", "--method", "uniform_w4a4", "--include-test"]
     monkeypatch.setattr(sys, "argv", argv + ["--out", str(tmp_path / "rows.jsonl")])

@@ -28,9 +28,9 @@ from collections.abc import Callable
 import gymnasium as gym
 import numpy as np
 
-from ..config import ACT_FRAC_GRID, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
+from ..config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from ..evaluator import EvalResult, Evaluator
-from ..memory import budget_bytes, layer_exception_bytes
+from ..memory import budget_bytes, is_feasible, layer_exception_bytes
 
 ACTIONS: list[tuple[float, float]] = [(w, a) for w in WEIGHT_FRAC_GRID for a in ACT_FRAC_GRID]
 _VALID_MODES = ("joint", "weight_only", "act_only", "anchored", "anchored_fine")
@@ -45,6 +45,30 @@ FINE_ACTIONS: list[tuple[float, float]] = [(w, a) for w in FINE_WEIGHT_FRACS for
 def _neighbours(grid: tuple[float, ...], value: float, radius: int = 1) -> set[float]:
     i = grid.index(value)
     return set(grid[max(i - radius, 0) : i + radius + 1])
+
+
+def fine_grid_around(
+    anchor: LayerAlloc, w_step: float = 0.001, a_step_frac: float = 0.25
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Build a 3x3 local (weight_fracs, act_fracs) grid centered on a model's uniform_fill anchor."""
+    w = float(anchor.weight_frac)
+    if w >= w_step:
+        w_fracs = (round(w - w_step, 6), w, round(w + w_step, 6))
+    elif w > 0.0:
+        w_fracs = (0.0, w, round(2.0 * w, 6))
+    else:
+        w_fracs = (0.0, w_step, round(2.0 * w_step, 6))
+
+    a = float(anchor.act_frac)
+    if a <= 0.0:
+        raise ValueError(f"anchor.act_frac must be > 0 for fine_grid_around, got {a}")
+    da = max(round(a * a_step_frac, 4), 0.0005)
+    a_lo = max(0.0005, round(a - da, 6))
+    if a_lo >= a:
+        a_lo = round(a * 0.5, 6)
+    a_hi = round(a + da, 6)
+    a_fracs = (a_lo, a, a_hi)
+    return w_fracs, a_fracs
 
 
 def reward_fn(
@@ -75,6 +99,9 @@ class AllocationEnv(gym.Env):
         reward_scale: float = 1.0,
         pace_cap: float | None = None,
         notches: int = 1,
+        anchor: LayerAlloc | None = None,
+        fine_weight_fracs: tuple[float, ...] | None = None,
+        fine_act_fracs: tuple[float, ...] | None = None,
     ):
         super().__init__()
         if notches < 1:
@@ -83,23 +110,71 @@ class AllocationEnv(gym.Env):
             raise ValueError(f"mode must be one of {_VALID_MODES}, got {mode!r}")
         if pace_cap is not None and pace_cap < 1.0:
             raise ValueError(f"pace_cap below 1 can leave no affordable action, got {pace_cap}")
+        self.spec = getattr(evaluator, "spec", TINYLLAMA)
+        custom_fine = any(x is not None for x in (anchor, fine_weight_fracs, fine_act_fracs))
+        if custom_fine and mode != "anchored_fine":
+            raise ValueError("custom anchor/fine grids apply only to mode='anchored_fine'")
+
+        self._anchor: LayerAlloc | None = None
+        self._w_fracs: tuple[float, ...] | None = None
+        self._a_fracs: tuple[float, ...] | None = None
         if mode == "anchored_fine":
-            if budget_frac != 0.05:
-                raise ValueError("anchored_fine is anchored at the split that fills the 5% budget; use 0.05")
             if notches != 1:
                 raise ValueError("anchored_fine has one step either side of its anchor; notches must be 1")
-            if min_act_frac != min(FINE_ACT_FRACS):
+            if not custom_fine:
+                if budget_frac != 0.05:
+                    raise ValueError(
+                        "anchored_fine is anchored at the split that fills the 5% budget; use 0.05"
+                    )
+                self._anchor = ANCHOR_FINE
+                w_fracs, a_fracs = FINE_WEIGHT_FRACS, FINE_ACT_FRACS
+            else:
+                if anchor is None:
+                    raise ValueError("custom fine grids require an explicit anchor")
+                default_w, default_a = fine_grid_around(anchor)
+                w_fracs = tuple(fine_weight_fracs) if fine_weight_fracs is not None else default_w
+                a_fracs = tuple(fine_act_fracs) if fine_act_fracs is not None else default_a
+                if len(w_fracs) != 3 or len(a_fracs) != 3 or len(set(w_fracs)) != 3 or len(set(a_fracs)) != 3:
+                    raise ValueError(
+                        "anchored_fine grids must have 3 distinct weight and 3 distinct act values"
+                    )
+                if w_fracs != tuple(sorted(w_fracs)) or a_fracs != tuple(sorted(a_fracs)):
+                    raise ValueError(f"anchored_fine grids must be sorted ascending: ({w_fracs}, {a_fracs})")
+                if not (0.0 <= w_fracs[0] and 0.0 < w_fracs[-1] <= 1.0):
+                    raise ValueError(f"fine_weight_fracs must lie in [0, 1] with max > 0, got {w_fracs}")
+                if not (0.0 < a_fracs[0] and a_fracs[-1] <= 1.0):
+                    raise ValueError(f"fine_act_fracs must lie in (0, 1], got {a_fracs}")
+                if anchor.weight_frac not in w_fracs or anchor.act_frac not in a_fracs:
+                    raise ValueError(f"anchor {anchor} must lie on fine grid ({w_fracs}, {a_fracs})")
+                if not is_feasible(
+                    QuantConfig.uniform(budget_frac, anchor.weight_frac, anchor.act_frac, model=self.spec)
+                ):
+                    raise ValueError(f"anchor {anchor} exceeds budget {budget_frac} for {self.spec.hf_id}")
+                self._anchor = anchor
+            if min_act_frac != min(a_fracs):
                 raise ValueError(
-                    f"anchored_fine reserves its cheapest action: min_act_frac must be {min(FINE_ACT_FRACS)}"
+                    f"anchored_fine reserves its cheapest action: min_act_frac must be {min(a_fracs)}"
                 )
-        elif min_act_frac not in ACT_FRAC_GRID:
-            raise ValueError(f"min_act_frac must be in {ACT_FRAC_GRID}, got {min_act_frac!r}")
-        if mode == "weight_only" and min_act_frac > 0.0:
-            raise ValueError("weight_only mode requires min_act_frac=0.0")
-        if mode == "anchored" and min_act_frac != min(_neighbours(ACT_FRAC_GRID, ANCHOR.act_frac)):
-            raise ValueError("anchored mode reserves its cheapest action: min_act_frac must be 0.005")
+            self._w_fracs, self._a_fracs = w_fracs, a_fracs
+            self.actions = [(w, a) for w in w_fracs for a in a_fracs]
+        else:
+            if min_act_frac not in ACT_FRAC_GRID:
+                raise ValueError(f"min_act_frac must be in {ACT_FRAC_GRID}, got {min_act_frac!r}")
+            if mode == "weight_only" and min_act_frac > 0.0:
+                raise ValueError("weight_only mode requires min_act_frac=0.0")
+            if mode == "anchored":
+                if min_act_frac != min(_neighbours(ACT_FRAC_GRID, ANCHOR.act_frac)):
+                    raise ValueError("anchored mode reserves its cheapest action: min_act_frac must be 0.005")
+                if not is_feasible(
+                    QuantConfig.uniform(budget_frac, ANCHOR.weight_frac, ANCHOR.act_frac, model=self.spec)
+                ):
+                    raise ValueError(
+                        f"anchored mode ANCHOR {ANCHOR} exceeds budget {budget_frac} for {self.spec.hf_id}; "
+                        "use mode='anchored_fine' with a model-calibrated anchor"
+                    )
+                self._anchor = ANCHOR
+            self.actions = ACTIONS
         self.pace_cap = 2.0 if pace_cap is None and mode.startswith("anchored") else pace_cap
-        self.actions = FINE_ACTIONS if mode == "anchored_fine" else ACTIONS
         # previous-block features scaled by this action set's maxima (the full grid's 0.04 outside fine mode)
         self._max_w = max(w for w, _ in self.actions)
         self._max_a = max(a for _, a in self.actions)
@@ -110,10 +185,14 @@ class AllocationEnv(gym.Env):
         self.on_eval = on_eval
         self.min_act_frac = float(min_act_frac)
         self.reward_scale = float(reward_scale)
-        self.spec = QuantConfig.uniform(budget_frac).model
         self.budget = budget_bytes(self.spec, budget_frac)
         sal = evaluator.salience()
         self.w_sal, self.a_sal = np.asarray(sal.weight), np.asarray(sal.act)
+        if len(self.w_sal) != self.spec.n_layers or len(self.a_sal) != self.spec.n_layers:
+            raise ValueError(
+                f"salience has ({len(self.w_sal)}, {len(self.a_sal)}) layers, "
+                f"expected {self.spec.n_layers} for {self.spec.hf_id}"
+            )
         acts_list = self.actions
         self.costs = np.array([layer_exception_bytes(self.spec, LayerAlloc(w, a)) for w, a in acts_list])
         if mode in ("joint", "anchored_fine"):
@@ -135,11 +214,12 @@ class AllocationEnv(gym.Env):
         if ref_ppl is not None:
             self.ref_ppl, self.ref_latency = float(ref_ppl), None
         else:
-            anchor = {"anchored": ANCHOR, "anchored_fine": ANCHOR_FINE}.get(mode)
             ref_cfg = (
-                QuantConfig.uniform(budget_frac, anchor.weight_frac, anchor.act_frac)
-                if anchor is not None
-                else QuantConfig.uniform(budget_frac, act_frac=self.min_act_frac)
+                QuantConfig.uniform(
+                    budget_frac, self._anchor.weight_frac, self._anchor.act_frac, model=self.spec
+                )
+                if self._anchor is not None
+                else QuantConfig.uniform(budget_frac, act_frac=self.min_act_frac, model=self.spec)
             )
             ref = evaluator.evaluate(ref_cfg, split="val_subset")
             self.ref_ppl, self.ref_latency = ref.ppl, ref.latency_ms
@@ -217,7 +297,7 @@ class AllocationEnv(gym.Env):
             self.allocs.append(LayerAlloc(*self.actions[idx]))
             self.remaining -= self.costs[idx]
             self.layer += 1
-        return QuantConfig(self.budget_frac, list(self.allocs))
+        return QuantConfig(self.budget_frac, list(self.allocs), model=self.spec)
 
     def step(self, action: int):
         idx = self._clip(int(action))
@@ -227,7 +307,7 @@ class AllocationEnv(gym.Env):
         self.layer += 1
         if self.layer < self.spec.n_layers:
             return self._obs(), 0.0, False, False, {}
-        cfg = QuantConfig(self.budget_frac, list(self.allocs))
+        cfg = QuantConfig(self.budget_frac, list(self.allocs), model=self.spec)
         res = self.ev.evaluate(cfg, split="val_subset")
         if self.on_eval is not None:
             self.on_eval(cfg, res)
