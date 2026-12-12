@@ -98,8 +98,9 @@ def rows_by_id(results: Path) -> dict[str, dict]:
     for f in sorted(results.glob("*.jsonl")):
         if f.name.endswith(".trials.jsonl") or "_proxy" in f.name:
             continue
-        for r in load_results(f):
-            out.setdefault(r["run_id"], r)
+        for r in load_results(f, allow_stub=True):
+            if "run_id" in r and r.get("evaluator") != "stub":  # skips non-run rows such as B13.1's
+                out.setdefault(r["run_id"], r)
     return out
 
 
