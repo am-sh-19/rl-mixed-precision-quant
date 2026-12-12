@@ -14,19 +14,18 @@ import time
 from pathlib import Path
 
 from rlmpq.calib.salience import (
-    INDEX_PATH,
-    SALIENCE_PATH,
-    SCORES_PATH,
     SEED,
     c4_calibration_batches,
+    calibration_paths,
     collect,
     save_calibration,
 )
-from rlmpq.config import TINYLLAMA
+from rlmpq.config import MODELS, get_model_spec
 
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--model", default="tinyllama", help=f"model name or HF id ({', '.join(MODELS)})")
     p.add_argument("--device", default="cuda")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--seed", type=int, default=SEED)
@@ -37,27 +36,32 @@ def main():
         help="write results/ under this folder (e.g. calib_seed1 for a second calibration draw)",
     )
     a = p.parse_args()
+    spec = get_model_spec(a.model)
+    index_path, scores_path, _, salience_path = calibration_paths(spec)
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
+    tok = AutoTokenizer.from_pretrained(spec.hf_id)
     ids, meta = c4_calibration_batches(tok, seed=a.seed)
     print(f"calibration ids {ids.shape}, sha256 {meta['ids_sha256'][:16]}...")
-    old = Path(a.out_root) / INDEX_PATH
+    old = Path(a.out_root) / index_path
     if old.exists() and not a.force:
         committed = json.loads(old.read_text())["ids_sha256"]
         if committed != meta["ids_sha256"]:
             raise SystemExit(f"calibration data differs from the committed index ({committed[:16]}...)")
         print("matches the committed calibration index")
 
-    model = AutoModelForCausalLM.from_pretrained(TINYLLAMA.hf_id, torch_dtype=torch.float16).to(a.device)
+    model = AutoModelForCausalLM.from_pretrained(spec.hf_id, torch_dtype=getattr(torch, spec.dtype)).to(
+        a.device
+    )
     t0 = time.time()
-    result = collect(model, ids, a.batch_size)
+    block_linears = frozenset(lin.name for lin in spec.linears)
+    result = collect(model, ids, a.batch_size, block_linears=block_linears)
     print(f"collected {len(result.channel_scores)} linears in {time.time() - t0:.1f}s")
-    save_calibration(result, meta, root=a.out_root)
+    save_calibration(result, meta, root=a.out_root, spec=spec)
     s = result.stats
-    print(f"saved {SCORES_PATH} and {SALIENCE_PATH} under {a.out_root} (source {s.source})")
+    print(f"saved {scores_path} and {salience_path} under {a.out_root} (source {s.source})")
     print("layer  weight-salience  act-salience")
     for i, (w, x) in enumerate(zip(s.weight, s.act, strict=True)):
         print(f"{i:5d}  {w:15.3f}  {x:12.3f}")

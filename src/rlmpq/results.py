@@ -78,4 +78,4 @@ def load_results(path: str | Path = DEFAULT_PATH, allow_stub: bool = False) -> l
     if not path.exists():
         return []
     rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
-    return rows if allow_stub else [r for r in rows if r["evaluator"] != "stub"]
+    return rows if allow_stub else [r for r in rows if r.get("evaluator") != "stub"]  # proxy rows have none

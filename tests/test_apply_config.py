@@ -95,6 +95,8 @@ class _FakeEval(te.TorchEvaluator):
 
     def __init__(self, base):
         self.base, self.batch_size, self.tok = base, 8, None
+        self.device, self.offload_base = "cpu", False
+        self.spec, self.bos_policy = TINY, "stream start only"  # set by TorchEvaluator.__init__ since B11
         self.scores_fn = lambda w, key: w.float().norm(dim=0)
         self.calibration_sha = "abc"
         self.env = {"gpu": "cpu-test", "torch": torch.__version__, "model_revision": "rev"}

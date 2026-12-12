@@ -3,6 +3,7 @@
 import platform
 from pathlib import Path
 
+from ..config import TINYLLAMA
 from ..results import latest_row, load_results
 from .perplexity import SEQ_LEN
 
@@ -11,9 +12,19 @@ def out_path(method: str) -> str:
     return f"results/final_{method}.jsonl"
 
 
-def fp16_reference(split: str) -> dict | None:
-    """Latest committed fp16 row for `split` (the file is append-only), or None."""
-    return latest_row(load_results(out_path("fp16")), method="fp16", split=split)
+def fp16_reference(split: str, model_id: str | None = TINYLLAMA.hf_id) -> dict | None:
+    """Latest committed fp16 row for `split` and `model_id` (default TinyLlama), or None.
+
+    Legacy rows with no `config.model` field match TinyLlama so existing tests and rows stay valid."""
+    rows = load_results(out_path("fp16"))
+    if model_id is not None:
+        rows = [
+            r
+            for r in rows
+            if r.get("config", {}).get("model") == model_id
+            or (model_id == TINYLLAMA.hf_id and r.get("config", {}).get("model") is None)
+        ]
+    return latest_row(rows, method="fp16", split=split)
 
 
 def assert_same_tokens(ref: dict, res, split: str) -> None:
@@ -23,13 +34,26 @@ def assert_same_tokens(ref: dict, res, split: str) -> None:
         raise SystemExit(f"{split}: scored different tokens than the fp16 row {ref['run_id']}")
 
 
-def eval_meta(res, batch_size: int, env: dict) -> dict:
+def bos_policy_for(tokenizer) -> str:
+    """Describe BOS handling for `tokenizer` (Qwen2.5 has bos_token=None; Llama adds stream-start BOS)."""
+    return (
+        "none (bos_token is None)" if getattr(tokenizer, "bos_token", None) is None else "stream start only"
+    )
+
+
+def eval_meta(
+    res,
+    batch_size: int,
+    env: dict,
+    dtype: str = "float16",
+    bos_policy: str = "stream start only",
+) -> dict:
     """Provenance every evaluation row carries: protocol, token counts and hash, environment."""
     return {
-        "dtype": "float16",
+        "dtype": dtype,
         "seq_len": SEQ_LEN,
         "batch_size": batch_size,
-        "bos_policy": "stream start only",
+        "bos_policy": bos_policy,
         "n_windows": res.n_windows,
         "n_tokens": res.n_tokens,
         "token_sha256": res.token_sha256,
@@ -96,3 +120,27 @@ def environment() -> dict:
         "python": platform.python_version(),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
     }
+
+
+ENV_KEYS = ("gpu", "batch_size", "torch", "transformers", "datasets", "python")
+
+
+def evaluator_env(ev) -> dict:
+    """The ENV_KEYS an evaluator will record, read before it evaluates anything (all None for the stub)."""
+    env = getattr(ev, "env", None) or {}
+    return {k: getattr(ev, "batch_size", None) if k == "batch_size" else env.get(k) for k in ENV_KEYS}
+
+
+def assert_env_matches(ev, rows: list[dict], what: str) -> None:
+    """Exit before evaluating unless `ev` matches the environment and model recorded in `rows`."""
+    now = evaluator_env(ev)
+    ev_model = getattr(getattr(ev, "spec", None), "hf_id", None)
+    for r in rows:
+        row_model = r.get("config", {}).get("model")
+        if ev_model and row_model and row_model != ev_model:
+            raise SystemExit(
+                f"{what} ({r.get('run_id')}) was scored on model {row_model}; this evaluator is {ev_model}"
+            )
+        prev = {k: r.get("config", {}).get("meta", {}).get(k) for k in ENV_KEYS}
+        if prev != now:
+            raise SystemExit(f"{what} ({r.get('run_id')}) was scored in {prev}; this evaluator is {now}")

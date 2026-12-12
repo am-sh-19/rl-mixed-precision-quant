@@ -9,7 +9,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rlmpq.baselines.search import random_search, random_valid, static_saliency
+from rlmpq.baselines.search import (
+    random_search,
+    random_valid,
+    static_saliency,
+    uniform_fill_act_frac,
+    uniform_fill_search,
+    uniform_fill_weight_fracs,
+)
 from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID, LayerAlloc, QuantConfig
 from rlmpq.evaluator import EvalResult, SalienceStats, StubEvaluator
 from rlmpq.memory import budget_bytes, exception_bytes, is_feasible
@@ -1039,19 +1046,27 @@ def test_score_test_refuses_a_second_environment_in_one_step(tmp_path: Path):
     out = results / "B9.2.jsonl"
     score_test.score_test(StubEvaluator(), row, "B9.2-02", out)
 
-    class _OtherTorch(StubEvaluator):
-        def evaluate(self, cfg, split="val_subset"):
-            res = super().evaluate(cfg, split=split)
-            return EvalResult(res.ppl, res.exception_bytes, extra={**res.extra, "torch": "other"})
+    calls: list[str] = []
 
-    with pytest.raises(SystemExit, match="was scored in"):
+    class _OtherTorch(StubEvaluator):
+        env = {"torch": "other"}
+
+        def evaluate(self, cfg, split="val_subset"):
+            calls.append(split)
+            return super().evaluate(cfg, split=split)
+
+    with pytest.raises(SystemExit, match="was scored in"):  # refused before evaluating
         score_test.score_test(_OtherTorch(), {**row, "seed": 2}, "B9.2-03", out)
-    assert len(load_results(out, allow_stub=True)) == 1
+    with pytest.raises(SystemExit, match="was scored in"):  # and against a reference step file
+        score_test.score_test(
+            _OtherTorch(), {**row, "seed": 2}, "B9.3-02", results / "B9.3.jsonl", match_env=out
+        )
+    assert calls == [] and len(load_results(out, allow_stub=True)) == 1
 
 
 def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monkeypatch):
     score_test = _import_score_test()
-    monkeypatch.setattr(score_test, "fp16_reference", lambda split: None)
+    monkeypatch.setattr(score_test, "fp16_reference", lambda split, model_id=None: None)
     results = tmp_path / "results"
     row = _committed_val_row(results)
     row["config"]["meta"] |= {"batch_size": 8, "torch": "2.x", "calibration_ids_sha256": "aaa"}
@@ -1075,3 +1090,367 @@ def test_score_test_checks_setup_and_calibration_for_torch(tmp_path: Path, monke
     assert not out.exists()
     rec = score_test.score_test(_FakeTorch("Tesla T4", "aaa"), row, "B9.2-02", out)
     assert rec.split == "test"
+
+
+def test_uniform_fill_fills_the_budget_and_picks_on_val_subset(tmp_path: Path):
+    weights = uniform_fill_weight_fracs(0.05, 0.005)
+    assert weights[0] == 0.0 and weights[1] == 0.0005
+    assert not is_feasible(QuantConfig.uniform(0.05, round(weights[-1] + 0.0005, 6), 0.005))
+    for w in weights:
+        a = uniform_fill_act_frac(0.05, w)
+        assert is_feasible(QuantConfig.uniform(0.05, w, a))
+        assert not is_feasible(QuantConfig.uniform(0.05, w, round(a + 0.0005, 6)))  # nothing left to add
+
+    splits: list[str] = []
+
+    class _Counting(StubEvaluator):
+        def evaluate(self, cfg, split="val_subset"):
+            splits.append(split)
+            return super().evaluate(cfg, split=split)
+
+    ev = _Counting()
+    best, res, trials = uniform_fill_search(ev, 0.05, min_act_frac=0.005)
+    assert len(trials) == len(weights) and set(splits) == {"val_subset"}
+    assert all(len({(a.weight_frac, a.act_frac) for a in c.allocs}) == 1 for c, _ in trials)
+    assert res.ppl == min(r.ppl for _, r in trials) and best.meta["method"] == "uniform_fill"
+
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_search
+
+    splits.clear()
+    out = run_search.run_search(
+        ev, "uniform_fill", 0.05, min_act_frac=0.005, runs_path=tmp_path / "r.jsonl", exp_id="B9.3-01"
+    )
+    assert splits.count("val") == 1 and out.n_unique == len(weights)
+    assert out.final_rec.method == "uniform_fill" and out.final_rec.config["meta"]["exp_id"] == "B9.3-01"
+
+
+def _fine_env(**kw):
+    return AllocationEnv(StubEvaluator(), 0.05, mode="anchored_fine", min_act_frac=0.015, **kw)
+
+
+def test_anchored_fine_actions_keep_and_reserve():
+    from rlmpq.rl.env import ANCHOR_FINE, FINE_ACTIONS
+
+    env = _fine_env()
+    assert env.actions == FINE_ACTIONS and env.action_space.n == 9 and env.pace_cap == 2.0
+    assert env._reserve_unit == pytest.approx(min(env.costs))  # cheapest fine action, not the old floor
+    env.reset(seed=0)
+    keep = FINE_ACTIONS.index((ANCHOR_FINE.weight_frac, ANCHOR_FINE.act_frac))
+    for _ in range(TINYLLAMA.n_layers):
+        assert env.action_masks()[keep]
+        _, r, done, _, info = env.step(keep)
+    # keeping the anchor everywhere is the budget-filling uniform split, with zero reward against itself
+    assert done and info["n_clipped"] == 0 and r == pytest.approx(0.0)
+    assert all(a == ANCHOR_FINE for a in info["cfg"].allocs) and is_feasible(info["cfg"])
+
+    with pytest.raises(ValueError, match="min_act_frac must be 0.015"):
+        AllocationEnv(StubEvaluator(), 0.05, mode="anchored_fine", min_act_frac=0.005)
+    with pytest.raises(ValueError, match="notches must be 1"):
+        _fine_env(notches=2)
+    with pytest.raises(ValueError, match="use 0.05"):
+        AllocationEnv(StubEvaluator(), 0.10, mode="anchored_fine", min_act_frac=0.015)
+    with pytest.raises(ValueError, match="pace_cap below 1"):
+        _fine_env(pace_cap=0.5)
+    obs, _ = env.reset(seed=0)
+    env.step(FINE_ACTIONS.index((0.002, 0.025)))
+    assert env._obs()[4:6] == pytest.approx([1.0, 1.0])  # previous block at the fine grid's maxima
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_anchored_fine_greedy_and_clipped_spending_stay_feasible(seed):
+    from rlmpq.rl.env import FINE_ACTIONS
+
+    env = _fine_env(pace_cap=1.5)
+    env.reset(seed=seed)
+    costliest = max(range(len(FINE_ACTIONS)), key=lambda i: env.costs[i])
+    for _ in range(TINYLLAMA.n_layers):
+        assert env.action_masks().any()
+        _, _, done, _, info = env.step(costliest)  # clipped once the budget runs short
+    assert done and is_feasible(info["cfg"]) and info["n_clipped"] > 0
+    assert all((a.weight_frac, a.act_frac) in FINE_ACTIONS for a in info["cfg"].allocs)
+
+
+def test_fine_methods_run_through_run_search(tmp_path: Path):
+    pytest.importorskip("sb3_contrib")
+    import sys
+
+    from rlmpq.rl.env import FINE_ACT_FRACS, FINE_WEIGHT_FRACS
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_search
+
+    kw = dict(min_act_frac=0.015, pace_cap=1.5, runs_path=tmp_path / "r.jsonl")
+    for method, extra in (("rl_anchored_fine", {"episodes": 4}), ("random_anchored_fine", {"n": 6})):
+        out = run_search.run_search(StubEvaluator(), method, 0.05, **kw, **extra)
+        meta = out.final_rec.config["meta"]
+        assert meta["pace_cap"] == 1.5 and meta["notches"] == 1
+        allocs = out.final_rec.config["allocs"]
+        assert all(a["weight_frac"] in FINE_WEIGHT_FRACS and a["act_frac"] in FINE_ACT_FRACS for a in allocs)
+    with pytest.raises(ValueError, match="notches"):
+        run_search.run_search(StubEvaluator(), "rl_anchored_fine", 0.05, notches=2, **kw)
+
+
+def _scripts_on_path():
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+
+
+def test_paired_gap_is_exact_for_identical_and_shifted_losses():
+    _scripts_on_path()
+    from window_intervals import as_ratio, paired_gap
+
+    rng = np.random.default_rng(1)
+    a = rng.normal(1500.0, 50.0, size=521)
+    assert paired_gap(a, a) == (0.0, 0.0, 0.0)
+    mean, lo, hi = paired_gap(a + 2.0, a)  # every window 2 nats worse: no spread to resample
+    assert mean == pytest.approx(2.0) and lo == pytest.approx(2.0) and hi == pytest.approx(2.0)
+    assert as_ratio(511.0 * math.log(1.01), 511) == pytest.approx(0.01)
+    with pytest.raises(ValueError, match="paired"):
+        paired_gap(a, a[:-1])
+
+
+def test_paired_gap_interval_covers_noisy_gap_and_is_reproducible():
+    _scripts_on_path()
+    from window_intervals import paired_gap
+
+    rng = np.random.default_rng(2)
+    b = rng.normal(1500.0, 50.0, size=521)
+    a = b + rng.normal(0.5, 5.0, size=521)
+    mean, lo, hi = paired_gap(a, b)
+    assert lo < mean < hi and lo > 0.0  # a real 0.5-nat gap against 5-nat window noise on 521 windows
+    assert paired_gap(a, b) == (mean, lo, hi)
+    noise = rng.normal(0.0, 5.0, size=521)
+    _, lo0, hi0 = paired_gap(b + noise - noise.mean(), b)  # no gap at all: the interval straddles zero
+    assert lo0 < 0.0 < hi0
+
+
+def _fake_torch_ev(ppl, n_windows=70):
+    from types import SimpleNamespace
+
+    from rlmpq.eval.perplexity import PplResult
+
+    window_nll = (511 * math.log(ppl),) * n_windows  # adds up to ppl, as wikitext2_eval's do
+    res = PplResult(ppl, n_windows, n_windows * 511, "sha", window_nll)
+    ev = SimpleNamespace(
+        name="torch",
+        tok=None,
+        batch_size=8,
+        calibration_sha="calib",
+        env={"gpu": "Tesla T4", "torch": "t", "transformers": "tr", "datasets": "d", "python": "p"},
+        build=lambda cfg: None,
+    )
+    return ev, res
+
+
+def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path, monkeypatch):
+    _scripts_on_path()
+    import rlmpq.eval.perplexity as perplexity
+    import window_rescore
+
+    cfg = QuantConfig.uniform(0.05, 0.001, 0.0195)
+    src = {
+        "run_id": "abc12345",
+        "method": "uniform_fill",
+        "evaluator": "torch",
+        "budget_frac": 0.05,
+        "seed": 0,
+        "split": "val",
+        "ppl": 11.0,
+        "config": QuantConfig(
+            0.05,
+            cfg.allocs,
+            meta={
+                "exp_id": "B9.3-02",
+                "calibration_ids_sha256": "calib",
+                "gpu": "Tesla T4",
+                "batch_size": 8,
+                "torch": "t",
+                "transformers": "tr",
+                "datasets": "d",
+                "python": "p",
+            },
+        ).to_dict(),
+    }
+    (tmp_path / "B9.3.jsonl").write_text(json.dumps(src) + "\n")
+    trial = {**src, "split": "val_subset", "ppl": 11.5}  # a search logs its pick in its trials too
+    (tmp_path / "B9.3-02.trials.jsonl").write_text(json.dumps(trial) + "\n")
+    assert window_rescore.find_row("abc12345", tmp_path, committed_only=False)["ppl"] == 11.0
+    (tmp_path / "B9.3.jsonl").write_text("")
+    assert window_rescore.find_row("abc12345", tmp_path, committed_only=False)["split"] == "val_subset"
+    with pytest.raises(ValueError, match="found 0"):
+        window_rescore.find_row("nope", tmp_path, committed_only=False)
+
+    monkeypatch.setattr(window_rescore, "fp16_reference", lambda split: None)
+    ev, res = _fake_torch_ev(11.0)
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: res)
+    out = tmp_path / "B10.4.jsonl"
+    row = window_rescore.rescore(ev, src, "B10.4-01", out)
+    assert row["split"] == "val" and row["window_nll"] == list(res.window_nll)
+    meta = row["config"]["meta"]
+    assert meta["exp_id"] == "B10.4-01" and meta["selected_from"] == "abc12345"
+    assert meta["source_ppl_rel_diff"] == 0.0
+    assert QuantConfig.from_dict(row["config"]).key() == cfg.key()
+    assert load_results(out)[0]["window_nll"] == row["window_nll"]
+
+    _, off = _fake_torch_ev(11.01)
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: off)
+    with pytest.raises(SystemExit, match="does not reproduce"):
+        window_rescore.rescore(ev, src, "B10.4-02", out)
+    with pytest.raises(ValueError, match="experiment ID"):
+        window_rescore.rescore(ev, src, "B10.4", out)
+
+    # a trial source is checked on its quick-subset windows
+    monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: res)
+    assert window_rescore.rescore(ev, {**src, "split": "val_subset"}, "B10.4-02", out)["window_nll"]
+    with pytest.raises(SystemExit, match="does not reproduce"):
+        window_rescore.rescore(ev, {**src, "split": "val_subset", "ppl": 11.5}, "B10.4-03", out)
+    moved = {**src, "config": {**src["config"], "meta": {**src["config"]["meta"], "transformers": "old"}}}
+    row = window_rescore.rescore(ev, {**moved, "ppl": 11.5, "split": "val"}, "B10.4-04", out)
+    assert row["config"]["meta"]["source_env_matches"] is False  # other libraries: recorded, not fatal
+    other = {**src, "config": {**src["config"], "meta": {"calibration_ids_sha256": "other"}}}
+    with pytest.raises(SystemExit, match="calibration"):
+        window_rescore.rescore(ev, other, "B10.4-03", out)
+
+    _scripts_on_path()
+    from window_intervals import checked_rows
+
+    rows = load_results(out)
+    for r in rows:
+        r["config"]["meta"] |= {"gpu": "Tesla T4", "batch_size": 8, "torch": "t"}
+    assert len(checked_rows(rows)) == 3
+    with pytest.raises(SystemExit, match="more than one row"):
+        checked_rows(rows + rows[:1])
+
+
+def test_wikitext2_eval_window_losses_add_up_to_its_perplexity(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    import rlmpq.eval.perplexity as perplexity
+
+    class Tiny(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(0)
+            self.emb = torch.nn.Embedding(50, 50)
+
+        def forward(self, x):
+            return SimpleNamespace(logits=self.emb(x))
+
+    ids = list(np.random.default_rng(0).integers(0, 50, size=16 * 5 + 3))
+    monkeypatch.setattr(perplexity, "load_token_ids", lambda tok, split: ids)
+    assert perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2).window_nll == ()
+    res = perplexity.wikitext2_eval(Tiny(), None, "val", seq_len=16, batch_size=2, keep_windows=True)
+    assert res.n_windows == len(res.window_nll) == 5
+    assert math.exp(sum(res.window_nll) / res.n_tokens) == pytest.approx(res.ppl, rel=1e-6)
+
+
+def test_block_errors_separable_isolates_a_block_and_propagated_compounds():
+    torch = pytest.importorskip("torch")
+    import copy
+    from types import SimpleNamespace
+
+    from rlmpq.eval.block_error import block_errors
+
+    class Block(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lin = torch.nn.Linear(8, 8)
+
+        def forward(self, hidden_states, scale=1.0):
+            return (hidden_states + torch.tanh(self.lin(hidden_states)) * scale,)
+
+    class Tiny(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(0)
+            self.emb = torch.nn.Embedding(20, 8)
+            self.model = SimpleNamespace(layers=torch.nn.ModuleList([Block() for _ in range(3)]))
+            self.layers = self.model.layers  # registered as a submodule
+
+        def forward(self, x, use_cache=False):
+            h = self.emb(x)
+            for i, layer in enumerate(self.model.layers):
+                h = layer(h, scale=1.0)[0] if i % 2 else layer(hidden_states=h)[0]  # positional and keyword
+            return h
+
+    base = Tiny()
+    ids = np.random.default_rng(0).integers(0, 20, size=(5, 6))
+    same = block_errors(base, copy.deepcopy(base), ids, batch_size=2)
+    assert all(np.allclose(v, 0.0) for v in same.values())
+    quant = copy.deepcopy(base)
+    with torch.no_grad():
+        quant.model.layers[1].lin.weight.add_(0.5)
+    err = block_errors(base, quant, ids, batch_size=2)
+    assert (
+        err["separable"][0] == 0.0 and err["separable"][1] > 0.0 and err["separable"][2] == pytest.approx(0.0)
+    )
+    assert err["propagated"][0] == 0.0 and err["propagated"][1] == pytest.approx(err["separable"][1])
+    assert err["propagated"][2] > 0.0  # block 2 inherits block 1's error
+
+
+def test_b12_rank_check_rule():
+    _scripts_on_path()
+    from b12_rank_check import spearman, verdict
+
+    assert spearman([1, 2, 3], [10, 20, 30]) == pytest.approx(1.0)
+    assert spearman([1, 2, 3], [30, 20, 10]) == pytest.approx(-1.0)
+    assert spearman([1, 1, 2], [1, 1, 2]) == pytest.approx(1.0)
+    rows = [
+        {"held_out": h, "quick": q, "proxy_propagated": h * 2, "proxy_separable": -h}
+        for h, q in [(1.0, 3.0), (2.0, 1.0), (3.0, 2.0), (4.0, 4.0)]
+    ]
+    v = verdict(rows)
+    assert v["propagated"]["passes"] and not v["separable"]["passes"]
+
+
+def test_solve_knapsack_matches_brute_force():
+    pytest.importorskip("scipy")
+    import itertools
+
+    from rlmpq.baselines.proxy_knapsack import solve_knapsack
+
+    rng = np.random.default_rng(3)
+    err = rng.uniform(0.0, 1.0, size=(4, 3))
+    costs = np.array([1.0, 2.0, 4.0])
+    for budget in (4.0, 7.0, 10.0, 16.0):
+        best = min(
+            (c for c in itertools.product(range(3), repeat=4) if costs[list(c)].sum() <= budget),
+            key=lambda c: sum(err[l, k] for l, k in enumerate(c)),
+        )
+        got = solve_knapsack(err, costs, budget)
+        assert costs[got].sum() <= budget
+        assert sum(err[l, k] for l, k in enumerate(got)) == pytest.approx(
+            sum(err[l, k] for l, k in enumerate(best))
+        )
+    with pytest.raises(ValueError, match="fits the budget"):
+        solve_knapsack(err, costs, 3.0)
+
+
+def test_knapsack_config_is_feasible_and_uses_fine_choices():
+    pytest.importorskip("scipy")
+    _scripts_on_path()
+    from b12_knapsack import knapsack_config
+    from rlmpq.rl.env import FINE_ACTIONS
+
+    rng = np.random.default_rng(0)
+    err = rng.uniform(0.0, 0.01, size=(TINYLLAMA.n_layers, len(FINE_ACTIONS)))
+    err[:, -1] = 0.0  # the costliest choice is free of error: the budget, not the error, must bind
+    cfg, pick = knapsack_config(err)
+    assert is_feasible(cfg)
+    assert {(a.weight_frac, a.act_frac) for a in cfg.allocs} <= set(FINE_ACTIONS)
+    assert [FINE_ACTIONS[k] for k in pick] == [(a.weight_frac, a.act_frac) for a in cfg.allocs]
+
+
+def test_b12_sample_is_fixed_and_fresh():
+    _scripts_on_path()
+    from b12_rank_check import sample_late_rl
+
+    ids = sample_late_rl()
+    assert len(ids) == len(set(ids)) == 20 and ids == sample_late_rl()

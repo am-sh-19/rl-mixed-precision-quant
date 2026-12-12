@@ -7,7 +7,7 @@ import json
 import time
 from pathlib import Path
 
-from ..config import QuantConfig
+from ..config import TINYLLAMA, QuantConfig
 from ..evaluator import EvalResult, Evaluator, SalienceStats
 from ..results import RunRecord, load_results, log_result
 
@@ -32,19 +32,35 @@ def _config_key_from_dict(cfg_dict: dict) -> str:
 def _evaluator_signature(evaluator: Evaluator) -> tuple[tuple, str | None]:
     if evaluator.name == "torch":
         env = getattr(evaluator, "env", None) or {}
-        env_sig = (env.get("gpu"), getattr(evaluator, "batch_size", None), env.get("torch"))
+        env_sig = (
+            env.get("gpu"),
+            getattr(evaluator, "batch_size", None),
+            env.get("torch"),
+            env.get("transformers"),
+            env.get("datasets"),
+            env.get("python"),
+            env.get("model_revision"),
+        )
         calib_sha = getattr(evaluator, "calibration_sha", None)
         return env_sig, calib_sha
-    return (None, None, None), None
+    return (None, None, None, None, None, None, None), None
 
 
 def _row_signature(row: dict) -> tuple[tuple, str | None]:
     if row.get("evaluator") == "torch":
         meta = row.get("config", {}).get("meta", {})
-        env_sig = (meta.get("gpu"), meta.get("batch_size"), meta.get("torch"))
+        env_sig = (
+            meta.get("gpu"),
+            meta.get("batch_size"),
+            meta.get("torch"),
+            meta.get("transformers"),
+            meta.get("datasets"),
+            meta.get("python"),
+            meta.get("model_revision"),
+        )
         calib_sha = meta.get("calibration_ids_sha256")
         return env_sig, calib_sha
-    return (None, None, None), None
+    return (None, None, None, None, None, None, None), None
 
 
 # Settings of the run that wrote a row, not of the evaluation: a cache hit must not copy them to another run.
@@ -57,6 +73,12 @@ _RUN_META_KEYS = (
     "ppo_overrides",
     "notches",
     "anchor_radius",  # earlier name of notches, in rows from before the rename
+    "anchor",
+    "fine_weight_fracs",
+    "fine_act_fracs",
+    "zero_shot_checkpoint",
+    "zero_shot_mode",
+    "zero_shot_source_run_id",
     "exp_id",
     "best_val_subset_ppl",
 )
@@ -115,6 +137,7 @@ class CachedEvaluator:
     ) -> None:
         self.evaluator = evaluator
         self.name: str = evaluator.name
+        self.spec = getattr(evaluator, "spec", TINYLLAMA)
         self.cache_path = Path(cache_path) if cache_path is not None else None
         self.max_retries = max_retries
         self.method = method
@@ -228,6 +251,7 @@ class SearchController:
         self.runs_path = Path(runs_path)
         self.cache_path = Path(cache_path) if cache_path is not None else None
         self.final_out = Path(final_out) if final_out is not None else None
+        self.spec = getattr(evaluator, "spec", TINYLLAMA)
         self.ev = CachedEvaluator(
             evaluator,
             cache_path=self.cache_path,
@@ -293,6 +317,9 @@ class SearchController:
 
     def _has_test_row(self, path: Path) -> bool:
         for row in load_results(path, allow_stub=True):
+            row_model = row.get("config", {}).get("model")
+            if row_model is not None and row_model != self.spec.hf_id:
+                continue
             if (
                 row.get("is_final") is True
                 and row.get("split") == "test"

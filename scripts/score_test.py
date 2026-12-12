@@ -13,14 +13,12 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from rlmpq.config import QuantConfig
-from rlmpq.eval.provenance import fp16_reference, row_env
+from rlmpq.config import QuantConfig, get_model_spec
+from rlmpq.eval.provenance import assert_env_matches, fp16_reference, row_env
 from rlmpq.evaluator import Evaluator, get_evaluator
 from rlmpq.results import RunRecord, load_results
 from rlmpq.rl.controller import _RUN_META_KEYS, SearchController
 from run_search import EXP_ID
-
-ENV_KEYS = ("gpu", "batch_size", "torch", "transformers", "datasets", "python")
 
 
 def _committed(results_dir: str | Path) -> set[str]:
@@ -58,6 +56,7 @@ def score_test(
     exp_id: str,
     out: str | Path,
     force_test: bool = False,
+    match_env: str | Path | None = None,
 ) -> RunRecord:
     """Evaluate `row`'s configuration on test and record it as the final test row for its method and seed."""
     if not EXP_ID.fullmatch(exp_id):
@@ -77,6 +76,11 @@ def score_test(
         final_out=out,
     )
     controller.assert_can_record_test(force_test=force_test)  # before the evaluation, not only after
+    # One step's rows share one software environment (library versions alone move perplexity): checked
+    # before evaluating, so a mismatch never spends the single test score.
+    assert_env_matches(evaluator, load_results(out, allow_stub=True), str(out))
+    if match_env is not None:
+        assert_env_matches(evaluator, load_results(match_env, allow_stub=True), str(match_env))
     if evaluator.name == "torch":
         env = getattr(evaluator, "env", None) or {}
         now = (env.get("gpu"), getattr(evaluator, "batch_size", None), env.get("torch"))
@@ -88,17 +92,11 @@ def score_test(
         calib = src.get("calibration_ids_sha256")
         if calib and res.extra.get("calibration_ids_sha256") != calib:
             raise SystemExit(f"{row['run_id']}: calibration data differs from the validation run")
-        ref = fp16_reference("test")
+        ref = fp16_reference("test", model_id=cfg.model.hf_id)
         if ref is not None:
             want = (ref["config"]["meta"].get("token_sha256"), ref["config"]["meta"].get("n_windows"))
             if (res.extra.get("token_sha256"), res.extra.get("n_windows")) != want:
                 raise SystemExit(f"test: scored different tokens than the fp16 row {ref['run_id']}")
-    # One step's test rows share one software environment: library versions alone move perplexity.
-    env = {k: res.extra.get(k) for k in ENV_KEYS}
-    for prev in load_results(out, allow_stub=True):
-        prev_env = {k: prev["config"]["meta"].get(k) for k in ENV_KEYS}
-        if prev_env != env:
-            raise SystemExit(f"{out} was scored in {prev_env}; this evaluation ran in {env}")
 
     return controller.record_final(
         cfg,
@@ -116,18 +114,34 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--run-id", required=True, help="run_id of the committed final validation row")
     p.add_argument("--exp-id", required=True, help="run ID in docs/EXPERIMENTS.md, e.g. B9.2-01")
     p.add_argument("--out", default=None, help="output JSONL (default results/<step>.jsonl)")
+    p.add_argument("--results-dir", default="results", help="directory to look up committed validation rows")
     p.add_argument("--evaluator", default="torch", choices=["torch"])
     p.add_argument("--device", default="cuda")
     p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument(
+        "--offload-base",
+        action="store_true",
+        help="keep FP16 base model on CPU RAM (required for 7B+ models on 24 GB GPUs)",
+    )
+    p.add_argument("--match-env", default=None, help="step file whose environment this run must match")
     p.add_argument("--force-test", action="store_true", help="override duplicate test split guard")
     a = p.parse_args(argv)
 
-    if fp16_reference("test") is None:
-        raise SystemExit("Missing the fp16 test row in results/final_fp16.jsonl; run from the repo root.")
-    row = find_val_row(a.run_id)
+    row = find_val_row(a.run_id, results_dir=a.results_dir)
+    spec = get_model_spec(row["config"]["model"])
+    if fp16_reference("test", model_id=spec.hf_id) is None:
+        raise SystemExit(
+            f"Missing the fp16 test row in results/final_fp16.jsonl for {spec.hf_id}; run from the repo root."
+        )
     out = a.out or f"results/{a.exp_id.split('-')[0]}.jsonl"
-    ev = get_evaluator(a.evaluator, device=a.device, batch_size=a.batch_size)
-    rec = score_test(ev, row, a.exp_id, out, force_test=a.force_test)
+    ev = get_evaluator(
+        a.evaluator,
+        device=a.device,
+        batch_size=a.batch_size,
+        model=spec,
+        offload_base=a.offload_base,
+    )
+    rec = score_test(ev, row, a.exp_id, out, force_test=a.force_test, match_env=a.match_env)
     print(f"{a.exp_id} {rec.method} seed={rec.seed} test ppl={rec.ppl:.3f} from {a.run_id} -> {out}")
 
 

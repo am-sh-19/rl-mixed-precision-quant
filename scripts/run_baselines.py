@@ -14,9 +14,18 @@ val_subset time to settle DECISION A-4. Cross-check of the harness: scripts/chec
 import argparse
 import time
 
-from rlmpq.config import TINYLLAMA, QuantConfig
+from rlmpq.config import MODELS, QuantConfig, get_model_spec
 from rlmpq.eval.perplexity import SEQ_LEN, VAL_SUBSET_WINDOWS, load_token_ids, wikitext2_eval
-from rlmpq.eval.provenance import assert_same_tokens, environment, eval_meta, fp16_reference, out_path
+from rlmpq.eval.provenance import (
+    assert_env_matches,
+    assert_same_tokens,
+    bos_policy_for,
+    environment,
+    eval_meta,
+    fp16_reference,
+    model_revision,
+    out_path,
+)
 from rlmpq.evaluator import SPLITS
 from rlmpq.quant.bits import FULL_PRECISION_BITS as FP
 from rlmpq.results import RunRecord, load_results, log_result
@@ -34,55 +43,87 @@ TEST_DEFERRED = set(METHODS) - {"fp16"}  # no test row until the quantizer is fr
 FINAL = {("fp16", "test"), ("uniform_w4a4", "val")}  # the (method, split) rows figures treat as results
 
 
-def has_row(path: str, method: str, split: str) -> bool:
-    return any(r["method"] == method and r["split"] == split for r in load_results(path))
+def has_row(path: str, method: str, split: str, model_id: str | None = None) -> bool:
+    return any(
+        r["method"] == method
+        and r["split"] == split
+        and (model_id is None or r.get("config", {}).get("model") == model_id)
+        for r in load_results(path)
+    )
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--method", choices=METHODS, default="fp16")
+    p.add_argument("--model", default="tinyllama", help=f"model name or HF id ({', '.join(MODELS)})")
     p.add_argument("--device", default="cuda")
     p.add_argument("--out", default=None, help="default: results/final_<method>.jsonl")
     p.add_argument("--batch-size", type=int, default=8)
-    p.add_argument("--splits", nargs="+", default=["val_subset", "val"], choices=NON_TEST_SPLITS)
+    p.add_argument("--splits", nargs="*", default=["val_subset", "val"], choices=NON_TEST_SPLITS)
     p.add_argument(
         "--include-test",
         action="store_true",
         help="also score the held-out test split. Final numbers only, once.",
     )
+    p.add_argument("--exp-id", default=None, help="optional experiment ID from docs/EXPERIMENTS.md")
+    p.add_argument("--match-env", default=None, help="step file whose GPU, batch, versions to match")
     p.add_argument("--force", action="store_true", help="allow a second test row (provenance rerun)")
     a = p.parse_args()
+    spec = get_model_spec(a.model)
     out = a.out or out_path(a.method)
     if a.include_test and a.method in TEST_DEFERRED:
         p.error(f"{a.method}: test row deferred until the quantizer is frozen (see TEST_DEFERRED).")
-    wanted = a.splits + (["test"] if a.include_test else [])
-    dup = [s for s in wanted if has_row(out, a.method, s)]
+    wanted = list(a.splits) + (["test"] if a.include_test else [])
+    if not wanted:
+        p.error("nothing to evaluate: pass --splits or --include-test")
+    dup = [s for s in wanted if has_row(out, a.method, s, model_id=spec.hf_id)]
     if dup and not a.force:  # the file is append-only: a rerun would add a second row to pick from
         p.error(f"{out} already has {a.method} rows for {dup}. Use --force to append another (test: once).")
     quantized = a.method != "fp16"
     # every scored split, test included: checked here, before the model loads and any split is scored
-    refs = {s: fp16_reference(s) for s in wanted} if quantized else {}
+    refs = {s: fp16_reference(s, model_id=spec.hf_id) for s in wanted} if quantized else {}
     missing = [s for s, ref in refs.items() if ref is None]
     if missing:
-        p.error(f"no fp16 rows in {out_path('fp16')} for {missing}; run --method fp16 first.")
+        p.error(f"no fp16 rows in {out_path('fp16')} for {missing} ({spec.hf_id}); run --method fp16 first.")
+
+    import types
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     from rlmpq.quant.apply import apply_uniform_quant  # imports torch: kept out of module scope (CI has none)
 
-    tok = AutoTokenizer.from_pretrained(TINYLLAMA.hf_id)
-    model = AutoModelForCausalLM.from_pretrained(TINYLLAMA.hf_id, torch_dtype=torch.float16)
-    model.to(a.device)
-    cfg = QuantConfig.uniform(0.0)  # no exception budget: weight_frac = act_frac = 0
+    env = environment()
+    env["gpu"] = (
+        torch.cuda.get_device_name(torch.device(a.device)) if a.device.startswith("cuda") else a.device
+    )
+    if a.match_env:
+        probe = types.SimpleNamespace(env=env, batch_size=a.batch_size, spec=spec)
+        assert_env_matches(probe, load_results(a.match_env, allow_stub=True), a.match_env)
+
+    tok = AutoTokenizer.from_pretrained(spec.hf_id)
+    model = AutoModelForCausalLM.from_pretrained(spec.hf_id, torch_dtype=getattr(torch, spec.dtype))
+    cfg = QuantConfig.uniform(0.0, model=spec)  # no exception budget: weight_frac = act_frac = 0
     cfg.w_bits, cfg.a_bits = BITS[a.method]
     cfg.group_size = GROUP_SIZE.get(a.method, cfg.group_size)
     if quantized:
-        n = apply_uniform_quant(model, cfg.w_bits, cfg.a_bits, cfg.group_size)
-        assert n == TINYLLAMA.n_layers * len(TINYLLAMA.linears), n
+        block_linears = frozenset(lin.name for lin in spec.linears)
+        # Keep unquantized weights on CPU and quantize linear-by-linear onto a.device (1x VRAM).
+        n = apply_uniform_quant(
+            model,
+            cfg.w_bits,
+            cfg.a_bits,
+            cfg.group_size,
+            block_linears=block_linears,
+            target_device=a.device,
+        )
+        assert n == spec.n_layers * len(spec.linears), n
         print(f"replaced {n} linears with W{cfg.w_bits}A{cfg.a_bits} fake-quant")
-    env = environment()
+    else:
+        model.to(a.device)
+    env["model_revision"] = model_revision(spec.hf_id)
     env["model_commit"] = getattr(model.config, "_commit_hash", None)
+    bos_policy = bos_policy_for(tok)
     cuda = a.device.startswith("cuda")
 
     for split in wanted:
@@ -108,7 +149,8 @@ def main():
             "method": a.method,
             "join": "\\n\\n",
             "val_subset_windows": VAL_SUBSET_WINDOWS if split == "val_subset" else None,
-            **eval_meta(res, a.batch_size, env),
+            **({"exp_id": a.exp_id} if a.exp_id else {}),
+            **eval_meta(res, a.batch_size, env, dtype=spec.dtype, bos_policy=bos_policy),
         }
         notes = f"{dt:.1f}s eval (excl. tokenization), {env['gpu']}; deterministic, 1 run, no calibration"
         log_result(
