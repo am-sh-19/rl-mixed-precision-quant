@@ -1,4 +1,5 @@
 import importlib.util
+import math
 import sys
 from pathlib import Path
 
@@ -108,3 +109,42 @@ def test_environment_kinds_and_check():
 def test_step_files_must_be_registered():
     rows = pp.load_rows()
     assert "42bdd638" in rows and "a730d399" in rows  # B9.2 and B8.1 rows are loaded
+
+
+def test_range_fractions_and_rule_threshold():
+    cfg = {"allocs": [{"weight_frac": 0.001, "act_frac": 0.0195}]}
+    rows = {"u": row("u", 10.0, config=cfg), "a": row("a", 9.0), "b": row("b", 9.5)}
+    assert pp.value("range", ("a", "b"), rows) == pytest.approx(0.5)
+    assert pp.value("wfrac", ("u",), rows) == pytest.approx(0.1)
+    assert pp.value("afrac", ("u",), rows) == pytest.approx(1.95)
+    # margin = max(spread 0.5, 1% of 10) = 0.5
+    assert pp.value("rulethresh", ("u", "a", "b"), rows) == pytest.approx(9.5)
+
+
+def test_held_out_gaps_use_only_windows_outside_the_quick_slice():
+    n, tpw = pp.VAL_SUBSET_WINDOWS + 40, 512
+    meta = {"n_tokens": n * tpw, "n_windows": n}
+    uni = [1000.0] * n
+    worse = [1e9] * pp.VAL_SUBSET_WINDOWS + [1000.0 + tpw * 0.01] * 40  # quick slice ignored
+    rows = {
+        "u": row("u", 1.0, window_nll=uni, config={"meta": meta}),
+        "w": row("w", 1.0, window_nll=worse, config={"meta": meta}),
+        "s": row("s", 1.0, window_nll=uni, config={"meta": meta}),
+    }
+    expected = 100 * (math.exp(0.01) - 1)
+    assert pp.value("hgap", ("w", "u"), rows) == pytest.approx(expected)
+    assert pp.value("hgaplo", ("w", "u"), rows) == pytest.approx(expected)
+    assert pp.value("hgapsig", ("u", "w", "s"), rows) == 1
+    assert pp.value("hgapmin", ("u", "w", "s"), rows) == pytest.approx(0.0)
+    assert pp.value("heldwin", ("u",), rows) == 40
+
+
+def test_rescore_check_refuses_a_changed_score():
+    old = pp.RESCORED
+    try:
+        pp.RESCORED = (("a", "b"),)
+        pp.check_rescores({"a": row("a", 10.0), "b": row("b", 10.0)})
+        with pytest.raises(SystemExit, match="does not reproduce"):
+            pp.check_rescores({"a": row("a", 10.0), "b": row("b", 10.01)})
+    finally:
+        pp.RESCORED = old

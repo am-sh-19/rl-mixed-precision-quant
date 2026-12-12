@@ -19,9 +19,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import poster_numbers as pn  # noqa: E402
-from rlmpq.config import ACT_FRAC_GRID, TINYLLAMA, WEIGHT_FRAC_GRID  # noqa: E402
+from rlmpq.config import ACT_FRAC_GRID, QWEN25_7B, TINYLLAMA, WEIGHT_FRAC_GRID  # noqa: E402
+from rlmpq.eval.perplexity import VAL_SUBSET_WINDOWS  # noqa: E402
 from rlmpq.joint_grid import MIB, SHARED_INPUTS, blocks, cost_bytes, grid_cells  # noqa: E402
 from rlmpq.memory import REF_TOKENS, budget_bytes  # noqa: E402
+from window_intervals import as_ratio, paired_gap  # noqa: E402
 
 ROOT = pn.ROOT
 RL_SEEDS, RANDOM_SEEDS = pn.RL_SEEDS, pn.RANDOM_SEEDS
@@ -58,7 +60,37 @@ TUNE_RUNS = (
     "23958343",
     "1edfc75f",
 )  # every RL run in B8 (B8.1, B8.2-01, B8.3)
-SAME_ENV = (RL_FZ_TEST + RAND_FZ_TEST + (STATIC_TEST, W4A4_TEST),)  # groups that must share ENV_KEYS
+# B9.3 budget-filling uniform split; B10 RL v3 / random search in the finer grid around it; B12.4 proxy pick
+UNI_FILL_VAL, UNI_FILL_TEST = "a2e85e4a", "e7936db1"  # B9.3-02, B9.3-03
+RL3_VAL = ("84d445b5", "49c7fb35", "df7cd96b")  # B10.1-01..03
+RL3_TEST = ("2e7ea5ab", "ea4f2731", "08b1f0d1")  # B10.3-01..03
+RAND3_VAL = ("1462a9f5", "7dd16251", "f65d68f4")  # B10.1-04..06
+RAND3_TEST = ("f4aa5677", "c56fd3da", "163c7dfe")  # B10.3-04..06
+RL3_LONG_VAL = ("e05fdd41", "5355b3bb", "5118eff2")  # B10.2: the RL v3 runs continued to 600 evaluations
+UNI_WIN = "d4a5ad07"  # B10.4-01: uniform split rescored with per-window losses
+RL3_WIN = ("ff9e4e2f", "92809bad", "ae958f55")  # B10.4-04..06
+RAND3_WIN = ("126e863e", "c984cd50", "339c25d6")  # B10.4-07..09
+PROXY_VAL, PROXY_TEST, PROXY_WIN = "7f706046", "e0c158e6", "f662c7a4"  # B12.4-01, -03, -02
+# B11: Qwen2.5-7B at a 2.5% budget, NVIDIA L4, test once each in one session
+QW_UNI_TEST, QW_STATIC_TEST, QW_W4A4_TEST = "578e6c41", "72ff922b", "30bc6502"
+QW_RL_TEST = ("28877072", "855e1e01", "065a6f5f")  # B11.3-04..06
+QW_RAND_TEST = ("b0efc3aa", "ae9592da", "6a5639eb")  # B11.3-07..09
+QW_RL_VAL = ("a626a5ab", "35e12811", "2787c8d6")  # B11.2-03..05
+QW_FP_TEST, QW_W4A16_VAL, QW_W4A4_VAL, QW_UNI_VAL = "e0165c1e", "1105def2", "7ff629d2", "b43bf105"
+# B12.1 rescored these validation rows in the test session's environment: (original, rescoring)
+RESCORED = (
+    ("a730d399", "6a993908"),
+    ("3afcf537", "567a0255"),
+    ("1c977865", "b6d02cf2"),
+    ("db817968", "7e0b9216"),
+    ("50b88070", "9dd4d663"),
+    ("d61c3ab8", "79eaa28d"),
+    ("6f3d7cf5", "9b58b0a6"),
+)
+SAME_ENV = (  # groups that must share ENV_KEYS
+    RL_FZ_TEST + RAND_FZ_TEST + (STATIC_TEST, W4A4_TEST, UNI_FILL_TEST, PROXY_TEST) + RL3_TEST + RAND3_TEST,
+    (QW_UNI_TEST, QW_STATIC_TEST, QW_W4A4_TEST) + QW_RL_TEST + QW_RAND_TEST,
+)
 
 # Extra kinds on top of poster_numbers.value:
 #   nall: n_configs_evaluated, required equal across the rows (matched evaluation counts)
@@ -74,6 +106,13 @@ SAME_ENV = (RL_FZ_TEST + RAND_FZ_TEST + (STATIC_TEST, W4A4_TEST),)  # groups tha
 #   min / max: lowest / highest ppl over the rows
 #   meanlower: the rows split in two equal halves A, B: 100 * (1 - mean ppl B / mean ppl A)
 #   gapclosed: rows (static, fp16, *group): share (%) of the static-to-FP16 gap the group's mean closes
+#   range: max - min ppl; wfrac / afrac: weight / activation fraction (%) of the first block of the first row
+#   hgap / hgaplo / hgaphi: rows (pick, uniform) with per-window losses: held-out (non-quick-slice) validation
+#     perplexity change of pick against uniform, %, and its 95% paired block-bootstrap interval
+#   hgapmin / hgapmax / hgapsig: rows (uniform, *picks): smallest / largest change, and how many picks have an
+#     interval wholly above zero
+#   minusrange: rows (uniform, *group): U - spread of the group (the B10 and B12.4 threshold)
+#   rulethresh: rows (uniform, *rl): U - max(spread of rl, 1% of U), the B11 decision threshold
 #   earlyw: mean over the rows of the share (%) of weight-sidecar bytes spent in the first 22 - LATE blocks;
 #     earlyw_min / earlyw_max: the smallest / largest per-row share
 NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
@@ -176,6 +215,79 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "WFourAFourTestPpl": ("ppl", (W4A4_TEST,), 1),
     "RlFzGapClosedPct": ("gapclosed", (STATIC_TEST, FP_TEST, *RL_FZ_TEST), 0),
     "RandFzGapClosedPct": ("gapclosed", (STATIC_TEST, FP_TEST, *RAND_FZ_TEST), 0),
+    # B9.3: uniform split that fills the budget (deterministic sweep, best on the validation subset)
+    "UniFillValPpl": ("ppl", (UNI_FILL_VAL,), 2),
+    "UniFillTestPpl": ("ppl", (UNI_FILL_TEST,), 2),
+    "UniFillMiB": ("mib", (UNI_FILL_TEST,), 1),
+    "UniFillEvals": ("n", (UNI_FILL_TEST,), 0),
+    "UniFillWPct": ("wfrac", (UNI_FILL_TEST,), 2),
+    "UniFillAPct": ("afrac", (UNI_FILL_TEST,), 2),
+    "RlFzTestMin": ("min", RL_FZ_TEST, 2),
+    "RlFzTestRange": ("range", RL_FZ_TEST, 2),
+    # B9.3/B10/B12.4 decision rule: U (uniform test), delta (RL v2 test spread), U - delta; 3 decimals
+    "UniFillTestPplThree": ("ppl", (UNI_FILL_TEST,), 3),
+    "RlFzTestRangeThree": ("range", RL_FZ_TEST, 3),
+    "TenThresh": ("minusrange", (UNI_FILL_TEST, *RL_FZ_TEST), 3),
+    "RlFzTestMinThree": ("min", RL_FZ_TEST, 3),
+    "RlThreeTestMinThree": ("min", RL3_TEST, 3),
+    "RandThreeTestMinThree": ("min", RAND3_TEST, 3),
+    "ProxyTestPplThree": ("ppl", (PROXY_TEST,), 3),
+    # B10: RL v3 and random search in the finer grid around the uniform split, 300 evaluations each
+    "RlThreeEvals": ("nall", RL3_VAL + RAND3_VAL, 0),
+    "RlThreeValMean": ("mean", RL3_VAL, 2),
+    "RandThreeValMean": ("mean", RAND3_VAL, 2),
+    "RlThreeValMin": ("min", RL3_VAL, 2),
+    "RlThreeValMax": ("max", RL3_VAL, 2),
+    "RandThreeValMin": ("min", RAND3_VAL, 2),
+    "RandThreeValMax": ("max", RAND3_VAL, 2),
+    "RlThreeTestZero": ("ppl", RL3_TEST[:1], 2),
+    "RlThreeTestOne": ("ppl", RL3_TEST[1:2], 2),
+    "RlThreeTestTwo": ("ppl", RL3_TEST[2:], 2),
+    "RlThreeTestMean": ("mean", RL3_TEST, 2),
+    "RlThreeTestMin": ("min", RL3_TEST, 2),
+    "RandThreeTestZero": ("ppl", RAND3_TEST[:1], 2),
+    "RandThreeTestOne": ("ppl", RAND3_TEST[1:2], 2),
+    "RandThreeTestTwo": ("ppl", RAND3_TEST[2:], 2),
+    "RandThreeTestMean": ("mean", RAND3_TEST, 2),
+    "RandThreeTestMin": ("min", RAND3_TEST, 2),
+    "RlThreeMiB": ("meanmib", RL3_TEST, 1),
+    "RandThreeMiB": ("meanmib", RAND3_TEST, 1),
+    "RlThreeLongEvals": ("nall", RL3_LONG_VAL, 0),
+    "RlThreeLongValMin": ("min", RL3_LONG_VAL, 2),
+    # B10.4: held-out validation windows (not the quick slice), paired against the uniform split
+    "HeldGapMin": ("hgapmin", (UNI_WIN, *RL3_WIN, *RAND3_WIN), 2),
+    "HeldGapMax": ("hgapmax", (UNI_WIN, *RL3_WIN, *RAND3_WIN), 2),
+    "HeldGapSig": ("hgapsig", (UNI_WIN, *RL3_WIN, *RAND3_WIN), 0),
+    "HeldGapPicks": ("count", RL3_WIN + RAND3_WIN, 0),
+    "HeldWindows": ("heldwin", (UNI_WIN,), 0),
+    # B12.4: exact allocation under the separable block-error proxy, 1 perplexity evaluation
+    "ProxyValPpl": ("ppl", (PROXY_VAL,), 2),
+    "ProxyTestPpl": ("ppl", (PROXY_TEST,), 2),
+    "ProxyMiB": ("mib", (PROXY_TEST,), 1),
+    "ProxyEvals": ("n", (PROXY_TEST,), 0),
+    "ProxyGap": ("hgap", (PROXY_WIN, UNI_WIN), 2),
+    "ProxyGapLo": ("hgaplo", (PROXY_WIN, UNI_WIN), 2),
+    "ProxyGapHi": ("hgaphi", (PROXY_WIN, UNI_WIN), 2),
+    # B11: Qwen2.5-7B, 2.5% budget, L4; test once each in one session
+    "QwFpTestPpl": ("ppl", (QW_FP_TEST,), 2),
+    "QwWFourASixteenValPpl": ("ppl", (QW_W4A16_VAL,), 2),
+    "QwWFourAFourValPpl": ("ppl", (QW_W4A4_VAL,), 0),
+    "QwWFourAFourTestPpl": ("ppl", (QW_W4A4_TEST,), 0),
+    "QwUniTestPpl": ("ppl", (QW_UNI_TEST,), 2),
+    "QwUniMiB": ("mib", (QW_UNI_TEST,), 1),
+    "QwUniEvals": ("n", (QW_UNI_TEST,), 0),
+    "QwStaticTestPpl": ("ppl", (QW_STATIC_TEST,), 2),
+    "QwRlTestMean": ("mean", QW_RL_TEST, 3),
+    "QwRlTestMin": ("min", QW_RL_TEST, 3),
+    "QwRlTestMax": ("max", QW_RL_TEST, 3),
+    "QwRandTestMean": ("mean", QW_RAND_TEST, 3),
+    "QwRandTestMin": ("min", QW_RAND_TEST, 3),
+    "QwRandTestMax": ("max", QW_RAND_TEST, 3),
+    "QwUniTestPplThree": ("ppl", (QW_UNI_TEST,), 3),
+    "QwThreshold": ("rulethresh", (QW_UNI_TEST, *QW_RL_TEST), 3),
+    "QwEvals": ("nall", QW_RL_TEST + QW_RAND_TEST, 0),
+    "QwRlMiBMin": ("minmib", QW_RL_TEST, 1),
+    "QwRlMiBMax": ("maxmib", QW_RL_TEST, 1),
 }
 
 
@@ -189,10 +301,11 @@ def load_rows() -> dict[str, dict]:
     rows = pn.load_rows()
     registered = set(re.findall(r"^#{3} ([A-Z]\d+\.\d+):", (ROOT / "docs/EXPERIMENTS.md").read_text(), re.M))
     for path in sorted((ROOT / "results").glob("[A-Z]*.jsonl")):
-        if ".trials." in path.name:
+        step, _, extra = path.stem.partition("_")
+        if ".trials." in path.name or extra not in ("", "windows"):  # trial logs, proxy tables: not rows
             continue
-        if path.stem not in registered:
-            raise SystemExit(f"{path.name}: step {path.stem} has no heading in docs/EXPERIMENTS.md")
+        if step not in registered:
+            raise SystemExit(f"{path.name}: step {step} has no heading in docs/EXPERIMENTS.md")
         for rid, r in pn.load_rows(f"results/{path.name}").items():
             if rid in rows:
                 raise SystemExit(f"run_id {rid} appears twice ({path.name})")
@@ -200,9 +313,25 @@ def load_rows() -> dict[str, dict]:
     return rows
 
 
+def held_out_gap(pick: dict, uniform: dict) -> tuple[float, float, float]:
+    """Pick minus uniform on the validation windows outside the quick slice, as % ppl (as b10_table.py)."""
+    a = pick["window_nll"][VAL_SUBSET_WINDOWS:]
+    b = uniform["window_nll"][VAL_SUBSET_WINDOWS:]
+    m = uniform["config"]["meta"]
+    tpw = m["n_tokens"] // m["n_windows"]
+    return tuple(100 * as_ratio(v, tpw) for v in paired_gap(a, b))
+
+
 def env(r: dict) -> tuple:
     m = (r.get("config") or {}).get("meta") or {}
     return tuple(m.get(k) for k in ENV_KEYS)
+
+
+def check_rescores(rows: dict[str, dict]) -> None:
+    """The report says B12.1's rescorings in the test session reproduced the earlier validation rows."""
+    for orig, again in RESCORED:
+        if abs(rows[again]["ppl"] / rows[orig]["ppl"] - 1) > 1e-6:
+            raise SystemExit(f"{again} does not reproduce {orig}; revise the report's reproduction claim")
 
 
 def check_same_env(rows: dict[str, dict]) -> None:
@@ -238,6 +367,29 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
     if kind == "gapclosed":
         static, fp = r[0]["ppl"], r[1]["ppl"]
         return 100 * (static - statistics.mean(x["ppl"] for x in r[2:])) / (static - fp)
+    if kind == "range":
+        return max(x["ppl"] for x in r) - min(x["ppl"] for x in r)
+    if kind in ("minmib", "maxmib"):
+        return (min if kind == "minmib" else max)(x["exception_bytes"] for x in r) / MIB
+    if kind in ("wfrac", "afrac"):
+        return 100 * r[0]["config"]["allocs"][0]["weight_frac" if kind == "wfrac" else "act_frac"]
+    if kind == "minusrange":
+        g = [x["ppl"] for x in r[1:]]
+        return r[0]["ppl"] - (max(g) - min(g))
+    if kind == "rulethresh":
+        u, rl = r[0]["ppl"], [x["ppl"] for x in r[1:]]
+        return u - max(max(rl) - min(rl), 0.01 * u)
+    if kind == "heldwin":
+        return len(r[0]["window_nll"]) - VAL_SUBSET_WINDOWS
+    if kind.startswith("hgap"):
+        gaps = [held_out_gap(x, r[0]) for x in r[1:]] if kind in ("hgapmin", "hgapmax", "hgapsig") else None
+        if kind == "hgapmin":
+            return min(g[0] for g in gaps)
+        if kind == "hgapmax":
+            return max(g[0] for g in gaps)
+        if kind == "hgapsig":
+            return sum(g[1] > 0 for g in gaps)
+        return held_out_gap(r[0], r[1])[("hgap", "hgaplo", "hgaphi").index(kind)]
     if kind == "meanmib":
         return statistics.mean(x["exception_bytes"] / MIB for x in r)
     if kind == "wallmin":
@@ -286,6 +438,8 @@ def accounting() -> dict[str, tuple[float, int]]:
         "RefTokens": (REF_TOKENS, 0),
         "BudgetFiveBytesM": (budget_bytes(TINYLLAMA, 0.05) / 1e6, 1),
         "QuantParamsM": (TINYLLAMA.quantized_params / 1e6, 0),
+        "QwBudgetMiB": (budget_bytes(QWEN25_7B, 0.025) / MIB, 1),
+        "QwQuantParamsB": (QWEN25_7B.quantized_params / 1e9, 2),
     }
 
 
@@ -295,6 +449,7 @@ def render_numbers(rows: dict[str, dict]) -> str:
     if clash:
         raise SystemExit(f"macro names already in poster/numbers.tex: {sorted(clash)}")
     check_same_env(rows)
+    check_rescores(rows)
     for name, (kind, run_ids, dec) in NUMBERS.items():
         v = value(kind, run_ids, rows)
         out.append(f"\\newcommand{{\\n{name}}}{{{v:,.{dec}f}}}  % {kind} {' '.join(run_ids)}")
