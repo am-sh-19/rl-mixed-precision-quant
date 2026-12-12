@@ -91,7 +91,7 @@ code{font-size:13px;overflow-wrap:anywhere}
 <main>
 <h1>RLQ: RL-Guided Mixed-Precision Quantization</h1>
 <p class="sub">4-bit weights and activations, plus a fixed FP16 budget split across decoder layers</p>
-<p class="lede">Every method gives each decoder layer one of the same 9 options: a share of weight channels and a share of activation outliers kept in FP16 (BF16 for Qwen2.5-7B), with the total within the budget. Step through the layers to see each one's options, their cost, and the choice made.</p>
+<p class="lede">Every method gives each decoder layer one of the same 9 options: a share of weight channels and a share of activation outliers kept in FP16 (BF16 for Qwen2.5-7B), while the total stays within the budget. Step through the layers to see each one's options, their cost, and the choice made.</p>
 
 <div class="chips" id="models" role="group" aria-label="Model"></div>
 <p class="note" id="setup"></p>
@@ -127,7 +127,7 @@ code{font-size:13px;overflow-wrap:anywhere}
 
 <section>
   <h2>Every layer's choice, every method</h2>
-  <p class="note">Each cell is one layer. The number is the weight option (0 = none, 1 = middle, 2 = most); the shade is the activation option (lighter is less). Select a cell to jump there.</p>
+  <p class="note">Each cell is one layer. The number is the weight option (0 = none, 1 = middle, 2 = most); the shade is the activation option (lighter means fewer activation outliers kept). Select a cell to jump there.</p>
   <div class="scroll"><table class="grid" id="grid"></table></div>
 </section>
 
@@ -136,8 +136,8 @@ code{font-size:13px;overflow-wrap:anywhere}
   <p class="note" id="endNote"></p>
   <div class="bars" id="testBars"></div>
   <div id="gapBox">
-    <h2 style="font-size:17px;margin-top:24px">Compared with the uniform split on 521 text windows no method was tuned on</h2>
-    <p class="note">Bar: how much worse than the uniform split (right is worse). Line: 95% interval. Crossing the zero line means no measurable difference.</p>
+    <h2 style="font-size:17px;margin-top:24px">Compared with the uniform split, on 521 held-out text windows no method was tuned on</h2>
+    <p class="note">Each bar shows how much higher the method's perplexity is than the uniform split's (right is worse); the line through it is the 95% interval. An interval that crosses zero means no measurable difference.</p>
     <div class="bars" id="gapBars"></div>
   </div>
   <p class="note" id="gapMissing"></p>
@@ -270,7 +270,7 @@ function draw() {
 const how = {
   uniform: e => `gives every layer the same option, picked by trying ${e.evals} uniform splits.`,
   exact: () => 'picks, for every layer, the option with the lowest score: measured error plus a price for the memory it uses. The price is set so the total just fits the budget.',
-  rl: e => `is a trained policy (PPO) that sees the 7 numbers below and samples one option per layer; it learned from ${e.evals} full-model scores. ` + (e.policy_exp_id ? `Its probability for each option is recovered by replaying its training exactly (${e.policy_exp_id}); this pick came from episode ${e.pick_episode + 1}.` : 'Its probabilities were not recovered for this model.'),
+  rl: e => `is a trained policy (PPO) that sees 7 numbers about each layer (listed under "What the policy saw" once you step in) and samples one option per layer; it learned from ${e.evals} full-model perplexity evaluations. ` + (e.policy_exp_id ? `Its probability for each option is reconstructed by rerunning its training with the same random draws (${e.policy_exp_id}); this pick came from episode ${e.pick_episode + 1}.` : 'Its probabilities were not recovered for this model.'),
   random: e => `picks allowed options at random and keeps the best of ${e.evals} tries.`,
 };
 function drawStory() {
@@ -285,19 +285,19 @@ function drawStory() {
   const notes = [];
   if (pol) notes.push(s.chosen === top ? `The policy's most likely option (${pc(o.p, 0)}); before training it gave this option ${pc(o.p0, 0)}.`
     : `The policy gave this option ${pc(o.p, 0)} and sampled it; its most likely option was ${choice(s.options[top])} at ${pc(s.options[top].p, 0)}.`);
-  if (hasErr()) notes.push(s.chosen === b ? 'By measured error per byte, this was also the lowest-score option.'
-    : `By measured error per byte, the lowest-score option was ${choice(s.options[b])}; this pick scores ${sgn(score(o) / score(s.options[b]) - 1, 0)} higher.`);
-  else notes.push(`Per-layer error was not measured for ${M.label}, so options show cost and whether they were allowed.`);
+  if (hasErr()) notes.push(s.chosen === b ? 'This was also the lowest-score option (measured error plus a price for memory).'
+    : `The lowest-score option (measured error plus a price for memory) was ${choice(s.options[b])}; this pick scores ${sgn(score(o) / score(s.options[b]) - 1, 0)} higher.`);
+  else notes.push(`Per-layer error was not measured for ${M.label}, so each option shows only its memory cost and whether it was allowed.`);
   $('stepNote').textContent = notes.join(' ');
   $('ideas').innerHTML = s.options.map((x, i) => `<li class="${i === s.chosen ? 'chosen' : ''} ${x.blocked ? 'blocked' : ''}">
     <div class="idea-what">${i === s.chosen ? '<span class="badge kept">picked</span>' : ''}${i === top ? '<span class="badge">policy\'s top</span>' : ''}${i === b ? '<span class="badge best">lowest score</span>' : ''}${esc(choice(x))}</div>
     ${pol ? `<div class="idea-num">policy ${x.p > 0 && x.p < 0.0005 ? '<0.1%' : pc(x.p, 1)} · before training ${pc(x.p0, 1)}</div><div class="pbar"><span style="width:${100 * x.p}%"></span></div>` : ''}
-    <div class="idea-num">${x.mib.toFixed(3)} MiB${hasErr() ? ` · error ${x.err.toFixed(4)}${x.w > 0 ? ` (${sgn(x.err / s.options[WITH(s, 0, x.a)].err - 1, 0)} vs. no weights)` : ''}` : ''}</div>
+    <div class="idea-num">${x.mib.toFixed(3)} MiB${hasErr() ? ` · error ${x.err.toFixed(4)}${x.w > 0 ? ` (${sgn(x.err / s.options[WITH(s, 0, x.a)].err - 1, 0)} vs. no weight channels kept)` : ''}` : ''}</div>
     <div class="idea-num">${x.blocked ? `<span class="warn">Not allowed: ${esc(x.blocked)}</span>` : hasErr() ? `score ${score(x).toFixed(4)}` : 'allowed'}</div></li>`).join('');
   const show = ep.kind === 'rl';
   $('sawBox').hidden = !show;
   if (show) {
-    const v = s.state, names = ['Position in the model (0 = first layer, 1 = last)', 'Budget pace (1 = on an even pace)',
+    const v = s.state, names = ['Position in the model (0 = first layer, 1 = last)', 'Spending pace (1 = spending evenly across layers)',
       'Weight sensitivity of this layer (log scale)', 'Activation outliers in this layer (log scale)',
       'Previous layer\'s weight share (of the largest option)', 'Previous layer\'s activation share (of the largest option)',
       'Budget left (share of the total)'];
@@ -319,14 +319,14 @@ $('grid').addEventListener('click', ev => { const c = ev.target.closest('td'); i
 function drawEnd() {
   const ps = M.episodes.map(e => e.test), lo = Math.min(...ps) - 0.01, hi = Math.max(...ps) + 0.01;
   $('endNote').textContent = `Perplexity on the WikiText-2 test text (lower is better), scored once per method. For scale: unquantized ${M.half} scores ${M.fp16_test.ppl.toFixed(3)}, and 4-bit with no ${M.half} budget scores ${M.w4a4_test.ppl.toLocaleString('en-US', {maximumFractionDigits: 1})}.`;
-  const evals = e => e.kind === 'exact' ? '1 eval' : e.kind === 'uniform' ? `${e.evals} evals` : `${M.uniform_evals} + ${e.evals}`;
+  const evals = e => e.kind === 'exact' ? '1 eval' : e.kind === 'uniform' ? `${e.evals} evals` : `${M.uniform_evals} + ${e.evals} evals`;
   const px = v => 100 * (v - lo) / (hi - lo);
   $('testBars').innerHTML = M.episodes.map(e => `<div class="row"><span>${esc(e.label)} <span class="muted">${evals(e)}</span></span>
     <span class="track" style="background:none;border-bottom:1px solid var(--line)"><span class="zero" style="left:${px(uni.test)}%;background:var(--good)"></span><span class="seg main" style="left:calc(${px(e.test)}% - 7px);width:14px;top:2px;bottom:2px;border-radius:99px;background:${e.kind === 'rl' ? 'var(--agent)' : 'var(--part)'}"></span></span><span class="val">${e.test.toFixed(3)}</span></div>`).join('') +
     `<div class="row"><span></span><span class="note" style="display:flex;justify-content:space-between"><span>${lo.toFixed(2)}</span><span style="color:var(--good)">uniform split ${uni.test.toFixed(3)}</span><span>${hi.toFixed(2)}</span></span><span></span></div>`;
   const g = M.episodes.filter(e => e.held_out);
   $('gapBox').hidden = !g.length;
-  $('gapMissing').textContent = g.length ? '' : `No per-window losses are committed for ${M.label} yet, so these test scores have no interval: whether the gaps above are larger than the measurement noise is not yet known.`;
+  $('gapMissing').textContent = g.length ? '' : `No per-window losses are available for ${M.label} yet, so these test scores have no interval: whether the gaps above are larger than the measurement noise is not yet known.`;
   if (!g.length) return;
   const m = Math.max(...g.map(e => e.held_out[2])) * 1.1, mn = Math.min(0, ...g.map(e => e.held_out[1])) * 1.1;
   const x = v => 100 * (v - mn) / (m - mn);
@@ -359,8 +359,8 @@ function drawTrainNote() {
   const t = M.episodes.filter(e => e.kind === 'rl' || e.kind === 'random');
   const below = t.filter(e => e.quick < M.uniform_quick).length, testBelow = t.filter(e => e.test < uni.test).length;
   const g = t.filter(e => e.held_out);
-  let s = `Each dot is one configuration scored on the 64 text windows the searches used; the lines are the best found so far (orange: RL seeds 0–2, blue: random search seed 0). ${below} of ${t.length} final picks scored below the uniform split on those 64 windows, and ${testBelow} of ${t.length} on the test text.`;
-  if (g.length) s += ` On the 521 held-out windows, ${g.filter(e => e.held_out[0] > 0).length} of ${g.length} were worse than the uniform split, ${g.filter(e => e.held_out[1] > 0).length} of them by more than the noise.`;
+  let s = `Each dot is one configuration scored on the 64 text windows the searches used; the lines are the best found so far (orange: RL seeds 0–2, blue: random search seed 0). ${below} of ${t.length} final picks beat the uniform split (lower perplexity) on those 64 windows, and ${testBelow} of ${t.length} on the test text.`;
+  if (g.length) s += ` On the 521 held-out windows, ${g.filter(e => e.held_out[0] > 0).length} of ${g.length} were worse than the uniform split, ${g.filter(e => e.held_out[1] > 0).length} of them with the whole 95% interval above zero.`;
   $('trainNote').textContent = s;
 }
 function drawFoot() {
