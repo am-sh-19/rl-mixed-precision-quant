@@ -1286,7 +1286,7 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
     with pytest.raises(ValueError, match="found 0"):
         window_rescore.find_row("nope", tmp_path, committed_only=False)
 
-    monkeypatch.setattr(window_rescore, "fp16_reference", lambda split: None)
+    monkeypatch.setattr(window_rescore, "fp16_reference", lambda split, model_id=None: None)
     ev, res = _fake_torch_ev(11.0)
     monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: res)
     out = tmp_path / "B10.4.jsonl"
