@@ -1478,6 +1478,10 @@ def test_demo_replay_rebuilds_committed_allocations_and_matches_registry():
     assert tiny["price_mismatched_blocks"] <= 2  # the price rule reproduces the exact solver on 20+ of 22
     assert round(ep["uniform"]["test"], 3) == 10.982 and round(ep["exact"]["test"], 3) == 10.998
     assert [round(100 * x, 2) for x in ep["rl0"]["held_out"]] == [0.31, 0.16, 0.46]
+    # B13.1: the recovered policy probabilities sit on every TinyLlama RL step and give blocked options zero
+    for k in ("rl0", "rl1", "rl2"):
+        for s in ep[k]["steps"]:
+            assert abs(sum(o["p"] for o in s["options"]) - 1) < 1e-5 and s["options"][s["chosen"]]["p"] > 0
     q = {e["key"]: e["test"] for e in qwen["episodes"]}
     assert [round(q[k], 3) for k in ("uniform", "rl0", "rl1", "rl2")] == [9.673, 9.658, 9.65, 9.665]
 

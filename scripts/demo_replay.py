@@ -59,6 +59,7 @@ MODELS = [
         ],
         "training": {"rl0": "B10.1-01", "rl1": "B10.1-02", "rl2": "B10.1-03", "rand0": "B10.1-04"},
         "err_table": "B12.4_table.json",
+        "policy_probs": True,
         "window_files": ("B10.4.jsonl", "B12.4_windows.jsonl"),
     },
     {
@@ -78,6 +79,7 @@ MODELS = [
         ],
         "training": {"rl0": "B11.2-03", "rl1": "B11.2-04", "rl2": "B11.2-05", "rand0": "B11.2-06"},
         "err_table": None,
+        "policy_probs": False,
         "window_files": (),
     },
 ]
@@ -219,6 +221,11 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
         assert known is None or abs(q / known - 1) < 1e-6, (rid, q, known)
         return q
 
+    policy = {
+        r["source_run_id"]: r
+        for r in (load_results(results / "B13.1.jsonl", allow_stub=True) if m["policy_probs"] else [])
+        if r["exact"]
+    }
     episodes = []
     for key, label, kind, rid in m["episodes"]:
         row = rows[rid]
@@ -235,6 +242,15 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
         steps = replay(env, cfg, err)
         if kind in ("rl", "random"):
             assert all(s["allowed"] for s in steps), f"{rid}: a choice the environment blocks"
+        if rid in policy:  # B13.1: the policy's own probabilities, from an exact replay of its training
+            pol = policy[rid]
+            assert pol["pick_config"] == [[a.weight_frac, a.act_frac] for a in cfg.allocs]
+            for s, p, p0 in zip(steps, pol["pick_episode_probs"], pol["first_episode_probs"], strict=True):
+                assert p[s["chosen"]] > 0 and all(
+                    p[i] == 0 for i, o in enumerate(s["options"]) if o["blocked"]
+                )
+                for o, x, x0 in zip(s["options"], p, p0, strict=True):
+                    o["p"], o["p0"] = x, x0
         episodes.append(
             {
                 "key": key,
@@ -251,6 +267,8 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
                 "mib": row["exception_bytes"] / MIB,
                 "evals": row["n_configs_evaluated"],
                 "steps": steps,
+                "policy_exp_id": policy[rid]["exp_id"] if rid in policy else None,
+                "pick_episode": policy[rid]["pick_episode"] if rid in policy else None,
             }
         )
 

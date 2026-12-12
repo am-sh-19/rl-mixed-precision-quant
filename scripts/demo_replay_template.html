@@ -54,6 +54,7 @@ button{font:inherit;color:inherit}
 .ideas li.chosen{border-color:var(--agent);box-shadow:0 0 0 1px var(--agent)}
 .ideas li.blocked{opacity:.55}
 .idea-what{font-weight:600}
+.pbar{height:6px;background:var(--gone);border-radius:99px;margin-top:6px;overflow:hidden}.pbar span{display:block;height:100%;background:var(--agent)}
 .idea-num{font-size:14px;color:var(--ink-2);margin-top:3px;font-variant-numeric:tabular-nums}
 .badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;margin-right:6px;background:var(--gone);color:var(--ink-2)}
 .badge.kept{background:var(--agent);color:#fff}
@@ -111,6 +112,7 @@ code{font-size:13px;overflow-wrap:anywhere}
       <div class="bar"><div class="fill" id="spentBar"></div></div><div class="g-note" id="spentNote"></div></div>
     <div><div class="g-label" id="g2l"></div><div class="g-value" id="err"></div><div class="g-note" id="errNote"></div></div>
     <div><div class="g-label" id="g3l"></div><div class="g-value" id="agree"></div><div class="g-note" id="agreeNote"></div></div>
+    <div id="g4"><div class="g-label">Layers where the policy took its most likely option</div><div class="g-value" id="top"></div><div class="g-note">it samples, so it sometimes takes a less likely one</div></div>
   </div>
   <figure class="map" style="margin:0"><svg id="map" role="img" aria-label="Each layer and what it was given"></svg></figure>
   <div class="legend" id="legend"></div>
@@ -154,11 +156,12 @@ code{font-size:13px;overflow-wrap:anywhere}
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pc = (x, d = 2) => (x * 100).toFixed(d).replace(/\.?0+$/, '') + '%';
+const pc = (x, d = 2) => { const s = (x * 100).toFixed(d); return (s.includes('.') ? s.replace(/\.?0+$/, '') : s) + '%'; };
 const sgn = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d) + '%';
 const choice = o => `${pc(o.w)} weights + ${pc(o.a)} activations`;
 let M, N, P, uni, byKey, ep, at = 0, timer = null, ws, as;
 const hasErr = () => P != null;
+const hasP = () => ep.steps[0].options[0].p !== undefined;
 const score = o => o.err + P * o.mib;
 const best = s => {
   if (!hasErr()) return -1;
@@ -259,13 +262,15 @@ function draw() {
     $('errNote').textContent = 'per-layer error not measured for this model';
     $('agree').textContent = at ? `${ep.steps[at - 1].options.filter(o => o.blocked).length} of 9` : '—';
   }
+  $('g4').hidden = !hasP();
+  if (hasP()) { let n = 0; for (let l = 0; l < at; l++) { const s = ep.steps[l], ps = s.options.map(o => o.p); if (ps[s.chosen] === Math.max(...ps)) n++; } $('top').textContent = at ? `${n} of ${at}` : '—'; }
   drawMap(); drawStory(); drawGrid();
 }
 
 const how = {
   uniform: e => `gives every layer the same option, picked by trying ${e.evals} uniform splits.`,
   exact: () => 'picks, for every layer, the option with the lowest score: measured error plus a price for the memory it uses. The price is set so the total just fits the budget.',
-  rl: e => `is a trained policy (PPO) that sees the 7 numbers below and picks one option per layer; it learned from ${e.evals} full-model scores. Its own probabilities for each option were not saved.`,
+  rl: e => `is a trained policy (PPO) that sees the 7 numbers below and samples one option per layer; it learned from ${e.evals} full-model scores. ` + (e.policy_exp_id ? `Its probability for each option is recovered by replaying its training exactly (${e.policy_exp_id}); this pick came from episode ${e.pick_episode + 1}.` : 'Its probabilities were not recovered for this model.'),
   random: e => `picks allowed options at random and keeps the best of ${e.evals} tries.`,
 };
 function drawStory() {
@@ -276,11 +281,17 @@ function drawStory() {
   }
   const l = at - 1, s = ep.steps[l], b = best(s), o = s.options[s.chosen];
   $('stepTitle').textContent = `Layer ${l}: ${choice(o)}`;
-  $('stepNote').textContent = !hasErr() ? `Per-layer error was not measured for ${M.label}, so options show cost and whether they were allowed.`
-    : s.chosen === b ? 'Picked the option with the lowest score (measured error + a price for the memory it uses).'
-    : `The lowest-score option was ${choice(s.options[b])}; this pick scores ${sgn(score(o) / score(s.options[b]) - 1, 0)} higher.`;
+  const pol = hasP() ? s.options.map(x => x.p) : null, top = pol ? pol.indexOf(Math.max(...pol)) : -1;
+  const notes = [];
+  if (pol) notes.push(s.chosen === top ? `The policy's most likely option (${pc(o.p, 0)}); before training it gave this option ${pc(o.p0, 0)}.`
+    : `The policy gave this option ${pc(o.p, 0)} and sampled it; its most likely option was ${choice(s.options[top])} at ${pc(s.options[top].p, 0)}.`);
+  if (hasErr()) notes.push(s.chosen === b ? 'By measured error per byte, this was also the lowest-score option.'
+    : `By measured error per byte, the lowest-score option was ${choice(s.options[b])}; this pick scores ${sgn(score(o) / score(s.options[b]) - 1, 0)} higher.`);
+  else notes.push(`Per-layer error was not measured for ${M.label}, so options show cost and whether they were allowed.`);
+  $('stepNote').textContent = notes.join(' ');
   $('ideas').innerHTML = s.options.map((x, i) => `<li class="${i === s.chosen ? 'chosen' : ''} ${x.blocked ? 'blocked' : ''}">
-    <div class="idea-what">${i === s.chosen ? '<span class="badge kept">picked</span>' : ''}${i === b ? '<span class="badge best">lowest score</span>' : ''}${esc(choice(x))}</div>
+    <div class="idea-what">${i === s.chosen ? '<span class="badge kept">picked</span>' : ''}${i === top ? '<span class="badge">policy\'s top</span>' : ''}${i === b ? '<span class="badge best">lowest score</span>' : ''}${esc(choice(x))}</div>
+    ${pol ? `<div class="idea-num">policy ${x.p > 0 && x.p < 0.0005 ? '<0.1%' : pc(x.p, 1)} · before training ${pc(x.p0, 1)}</div><div class="pbar"><span style="width:${100 * x.p}%"></span></div>` : ''}
     <div class="idea-num">${x.mib.toFixed(3)} MiB${hasErr() ? ` · error ${x.err.toFixed(4)}${x.w > 0 ? ` (${sgn(x.err / s.options[WITH(s, 0, x.a)].err - 1, 0)} vs. no weights)` : ''}` : ''}</div>
     <div class="idea-num">${x.blocked ? `<span class="warn">Not allowed: ${esc(x.blocked)}</span>` : hasErr() ? `score ${score(x).toFixed(4)}` : 'allowed'}</div></li>`).join('');
   const show = ep.kind === 'rl';

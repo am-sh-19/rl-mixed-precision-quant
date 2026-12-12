@@ -340,8 +340,10 @@ No RL and no search over perplexity. For each of RL v3's nine per-block choices,
 | B13.1-01 | B10.1-01 (RL v3, seed 0, `84d445b5`) | not exact: matched episode 0, diverged at episode 1 |
 | B13.1-02 | B10.1-02 (RL v3, seed 1, `49c7fb35`) | not exact: matched episode 0, diverged at episode 1 |
 | B13.1-03 | B10.1-03 (RL v3, seed 2, `df7cd96b`) | not exact: matched episode 0, diverged at episode 1 |
-| B13.1-04 | B10.1-01, with the evaluation's random draws (below) | planned |
-| B13.1-05 | B10.1-02, with the evaluation's random draws | planned |
-| B13.1-06 | B10.1-03, with the evaluation's random draws | planned |
+| B13.1-04 | B10.1-01, with the evaluation's random draws (below) | exact: 359 of 359 episodes in the logged order; pick episode 150 |
+| B13.1-05 | B10.1-02, with the evaluation's random draws | exact: 301 of 301 episodes in the logged order; pick episode 299 |
+| B13.1-06 | B10.1-03, with the evaluation's random draws | exact: 301 of 301 episodes in the logged order; pick episode 208 |
 
 **B13.1-01 to -03 (T4, 2026-12-11, `results/B13.1.jsonl`).** Episode 0 matched for all three seeds, so PPO's initial weights and first samples reproduce on the T4, but every run diverged at episode 1, before any policy update. Cause: in the original runs, each configuration scored for the first time went through `stored_exception_bytes`, which draws a random fp16 probe (512 tokens) for each of the 154 quantized linears on the GPU's default random stream, the stream PPO samples actions from. B13.1-04 to -06 make the same draws, in module order, after each first-seen configuration (repeats came from the evaluation cache and drew nothing); the reference score of the anchor is taken before PPO seeds the generator, so it needs none.
+
+**B13.1-04 to -06 outcome: exact.** With the evaluation's random draws replayed, all three RL v3 runs reproduce every logged episode in order on a T4 (`results/B13.1.jsonl`, same torch build as B10.1), so the recorded probabilities are those of the policies that produced the committed picks. Each of B13.1-04 to -06 ran three times in one session (two commands that timed out on the client kept running on the VM); the three copies were identical to the last digit, and one of each is committed.
