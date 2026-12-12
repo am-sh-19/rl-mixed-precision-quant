@@ -1,13 +1,15 @@
 """B13.1: recover the RL v3 policy's per-layer choice probabilities by replaying its training from its log.
 
-python scripts/b13_policy_replay.py --exp-id B13.1-01 --source B10.1-01 --device cuda
+python scripts/b13_policy_replay.py --exp-id B13.1-04 --source B10.1-01 --device cuda
 
 PPO is retrained with the source run's seed and settings, but every evaluation is answered from the committed
-trial log (and the uniform anchor's reference score from B9.3-02), so no model is loaded and no new perplexity
-is computed. The replay is exact only if the policy proposes the logged configurations in the logged order:
-it stops at the first configuration that differs and records how far it matched. While it runs, the policy's
-probability for each of the 9 options is recorded at every layer of the first episode and of the episode
-that produced the run's pick (its best quick-subset configuration). One row per run goes to
+trial log (and the uniform anchor's reference score from B9.3-02), so no model is loaded and no perplexity is
+computed. On the GPU, each configuration the original run scored for the first time is followed by the same
+random draws its evaluation made (a random probe per quantized linear in its memory check), because those
+draws share the random stream PPO samples actions from. The replay is exact only if the policy proposes the
+logged configurations in the logged order: it stops at the first difference and records how far it matched.
+The policy's probability for each of the 9 options is recorded at every layer of the first episode and of the
+episode that produced the run's pick (its best quick-subset configuration). One row per run goes to
 results/<step>.jsonl. Nothing here touches validation or test.
 """
 
@@ -24,6 +26,7 @@ from rlmpq.calib.salience import SALIENCE_PATH
 from rlmpq.config import TINYLLAMA, QuantConfig
 from rlmpq.eval.provenance import environment
 from rlmpq.evaluator import EvalResult, SalienceStats
+from rlmpq.memory import REF_TOKENS
 from rlmpq.results import load_results
 from rlmpq.rl import train_ppo
 from run_search import EXP_ID
@@ -38,11 +41,12 @@ class LogEvaluator:
 
     name, spec = "torch", TINYLLAMA
 
-    def __init__(self, log: list[dict], reference: dict[str, dict]):
+    def __init__(self, log: list[dict], reference: dict[str, dict], probe_device: str | None = None):
         self.seq = [QuantConfig.from_dict(r["config"]).key() for r in log]
         self.by_key = {QuantConfig.from_dict(r["config"]).key(): r for r in log}
         self.reference = reference
         self.episode, self.ref_done = 0, False
+        self.probe_device, self.seen = probe_device, set()
 
     def salience(self) -> SalienceStats:
         return SalienceStats.load(SALIENCE_PATH)
@@ -60,7 +64,21 @@ class LogEvaluator:
                 raise Diverged(f"episode {self.episode}: proposed {k}, log has {want}")
             r = self.by_key[k]
             self.episode += 1
+            if self.probe_device is not None and k not in self.seen:
+                self._probe()
+            self.seen.add(k)
         return EvalResult(ppl=r["ppl"], exception_bytes=r["exception_bytes"])
+
+    def _probe(self) -> None:
+        """The random draws the original evaluation made for a configuration it had not scored before:
+        `stored_exception_bytes` checks each quantized linear's activation storage on a REF_TOKENS-token
+        random fp16 probe (QuantLinear.activation_exception_bytes), on the GPU's default random stream, which
+        PPO also samples from. Repeats came from the cache and drew nothing."""
+        import torch
+
+        for _ in range(self.spec.n_layers):
+            for lin in self.spec.linears:
+                torch.randn(1, REF_TOKENS, lin.in_features, device=self.probe_device, dtype=torch.float16)
 
 
 def retrain(
@@ -132,7 +150,7 @@ def replay(source: str, results: Path = Path("results"), device: str = "cuda") -
     }
     pick_key = QuantConfig.from_dict(src["config"]).key()
     pick_ep = next(i for i, r in enumerate(log) if QuantConfig.from_dict(r["config"]).key() == pick_key)
-    ev = LogEvaluator(log, ref)
+    ev = LogEvaluator(log, ref, probe_device=device if device.startswith("cuda") else None)
     t0 = time.time()
     error, probs = retrain(
         ev,

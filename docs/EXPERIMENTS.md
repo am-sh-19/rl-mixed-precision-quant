@@ -337,6 +337,11 @@ No RL and no search over perplexity. For each of RL v3's nine per-block choices,
 
 | Run | Source | Status |
 |---|---|---|
-| B13.1-01 | B10.1-01 (RL v3, seed 0, `84d445b5`) | planned |
-| B13.1-02 | B10.1-02 (RL v3, seed 1, `49c7fb35`) | planned |
-| B13.1-03 | B10.1-03 (RL v3, seed 2, `df7cd96b`) | planned |
+| B13.1-01 | B10.1-01 (RL v3, seed 0, `84d445b5`) | not exact: matched episode 0, diverged at episode 1 |
+| B13.1-02 | B10.1-02 (RL v3, seed 1, `49c7fb35`) | not exact: matched episode 0, diverged at episode 1 |
+| B13.1-03 | B10.1-03 (RL v3, seed 2, `df7cd96b`) | not exact: matched episode 0, diverged at episode 1 |
+| B13.1-04 | B10.1-01, with the evaluation's random draws (below) | planned |
+| B13.1-05 | B10.1-02, with the evaluation's random draws | planned |
+| B13.1-06 | B10.1-03, with the evaluation's random draws | planned |
+
+**B13.1-01 to -03 (T4, 2026-12-11, `results/B13.1.jsonl`).** Episode 0 matched for all three seeds, so PPO's initial weights and first samples reproduce on the T4, but every run diverged at episode 1, before any policy update. Cause: in the original runs, each configuration scored for the first time went through `stored_exception_bytes`, which draws a random fp16 probe (512 tokens) for each of the 154 quantized linears on the GPU's default random stream, the stream PPO samples actions from. B13.1-04 to -06 make the same draws, in module order, after each first-seen configuration (repeats came from the evaluation cache and drew nothing); the reference score of the anchor is taken before PPO seeds the generator, so it needs none.
