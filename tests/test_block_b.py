@@ -1454,3 +1454,77 @@ def test_b12_sample_is_fixed_and_fresh():
 
     ids = sample_late_rl()
     assert len(ids) == len(set(ids)) == 20 and ids == sample_late_rl()
+
+
+def test_demo_replay_rebuilds_committed_allocations_and_matches_registry():
+    pytest.importorskip("scipy")
+    pytest.importorskip("gymnasium")
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import demo_replay
+
+    d = demo_replay.build()
+    tiny, qwen = d["models"]
+    for m in (tiny, qwen):
+        assert all(len(e["steps"]) == m["n_layers"] for e in m["episodes"])
+        # every RL and random choice is one the training environment allowed, and no allocation is over budget
+        assert all(s["allowed"] for e in m["episodes"] if e["kind"] in ("rl", "random") for s in e["steps"])
+        for e in m["episodes"]:
+            assert sum(s["options"][s["chosen"]]["mib"] for s in e["steps"]) <= m["budget_mib"] + 1e-9
+    ep = {e["key"]: e for e in tiny["episodes"]}
+    assert tiny["price_mismatched_blocks"] <= 2  # the price rule reproduces the exact solver on 20+ of 22
+    assert round(ep["uniform"]["test"], 3) == 10.982 and round(ep["exact"]["test"], 3) == 10.998
+    assert [round(100 * x, 2) for x in ep["rl0"]["held_out"]] == [0.31, 0.16, 0.46]
+    q = {e["key"]: e["test"] for e in qwen["episodes"]}
+    assert [round(q[k], 3) for k in ("uniform", "rl0", "rl1", "rl2")] == [9.673, 9.658, 9.65, 9.665]
+
+
+def test_b13_policy_replay_reproduces_a_logged_run_exactly_and_records_probabilities():
+    """Train RL v3 for a few episodes on the stub evaluator, then retrain from that log with recording on:
+    the replay must propose every logged configuration in order, and record a valid distribution per layer."""
+    pytest.importorskip("sb3_contrib")
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import b13_policy_replay as b
+    from rlmpq.evaluator import StubEvaluator
+    from rlmpq.rl import train_ppo
+
+    stub = StubEvaluator()
+    orig = stub.evaluate
+    rows = []
+    stub.evaluate = lambda cfg, split="val_subset": rows.append((cfg, orig(cfg, split))) or rows[-1][1]
+    train_ppo.train(
+        stub,
+        0.05,
+        episodes=8,
+        seed=3,
+        mode="anchored_fine",
+        max_unique_evals=8,
+        min_act_frac=0.015,
+        pace_cap=1.5,
+        ppo_cls=None,
+    )
+    as_row = lambda c, r: {"config": c.to_dict(), "ppl": r.ppl, "exception_bytes": r.exception_bytes}  # noqa: E731
+    reference = {rows[0][0].key(): as_row(*rows[0])}
+    log = [as_row(c, r) for c, r in rows[1:]]
+    ev = b.LogEvaluator(log, reference)
+    ev.salience = stub.salience
+    err, probs = b.retrain(
+        ev,
+        0.05,
+        3,
+        max_unique_evals=8,
+        min_act_frac=0.015,
+        pace_cap=1.5,
+        record=(0, len(log) - 1),
+        device="cpu",
+    )
+    assert err is None and ev.episode == len(log)
+    for p in probs.values():
+        assert len(p) == 22 and all(abs(sum(x) - 1) < 1e-5 for x in p)
