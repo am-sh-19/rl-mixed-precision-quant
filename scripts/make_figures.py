@@ -57,6 +57,7 @@ LABEL = {
     "rl_act_only": "RL, activations only",
 }
 PAPER_LABEL = {"random_anchored": "Random v2"}  # --paper: RL v2's matched control in the anchored space
+RAND_V2_STEP = "B8.2.jsonl"  # --paper: Random v2 seeds 1 and 2 at the default cap (EXPERIMENTS.md B8.2)
 PRELIMINARY = {"rl_anchored", "random_anchored"}  # shown with "preliminary" until it has 3 seeds
 RUN_METHODS = tuple(LABEL)  # search methods F3 adds, from committed results/final_<method>.jsonl
 RANDOM_CONTROL = f"{METHOD}_random_layer"  # run_joint_grid.py --controls: seeded random weight channels
@@ -454,7 +455,7 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log, paper=Fals
     )
 
 
-def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, log, paper=False):
+def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, log, paper=False, later=()):
     best = best_cells(grid_select, F3_BUDGET)
     base_entries = []  # (tick label, printed name, row), bottom to top
     for kind, name, short in (
@@ -473,7 +474,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     for m, seed_rows in methods:
         if len(seed_rows) == 1:
             r = seed_rows[0]
-            seeds = "1 seed, preliminary" if m in PRELIMINARY else "1 seed"
+            seeds = ("1 seed, untuned" if paper else "1 seed, preliminary") if m in PRELIMINARY else "1 seed"
             name = {**LABEL, **PAPER_LABEL}[m]
             tick = f"{name}\n(1 run)" if m == "static" else f"{name}\n({seeds})"
             ppl = r["ppl"]
@@ -486,14 +487,15 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
             ppls = [r["ppl"] for r in seed_rows]
             mean, sd = statistics.mean(ppls), statistics.stdev(ppls)
             mean_mib = statistics.mean(r["exception_bytes"] / MIB for r in seed_rows)
-            tick = f"{LABEL[m]}\n({len(seed_rows)} seeds)"
+            name = {**LABEL, **PAPER_LABEL}[m]
+            tick = f"{name}\n({len(seed_rows)} seeds)"
             text = f"{mean:.2f} ± {sd:.2f} ({mean_mib:.1f} MiB)"
             method_entries.append((tick, mean, text, ppls))
             for r in seed_rows:
                 n_eval = r.get("n_configs_evaluated")
                 suffix = f", n={n_eval}" if n_eval is not None else ""
-                log.append(("F3", f"{LABEL[m]}, seed {r['seed']}{suffix}", SHOW, r["ppl"], r["run_id"]))
-            log.append(("F3", f"{LABEL[m]}: mean of {len(ppls)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
+                log.append(("F3", f"{name}, seed {r['seed']}{suffix}", SHOW, r["ppl"], r["run_id"]))
+            log.append(("F3", f"{name}: mean of {len(ppls)} seeds (sd {sd:.3f})", SHOW, mean, "-"))
 
     # Weight-only (far worse) goes in the footnote so the close methods get a linear axis.
     weight_only = base_entries[0][2]
@@ -537,6 +539,24 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
             seed_dots.append((len(items), seed_ppls, colour))
         items.append((tick, ppl, text, colour))
 
+    for tick, rows_, colour in later:  # --paper: later results (budget-filling split, tuned RL v2)
+        ppls = [r["ppl"] for r in rows_]
+        mib = statistics.mean(r["exception_bytes"] / MIB for r in rows_)
+        if len(ppls) > 1:
+            text = f"{statistics.mean(ppls):.2f} ± {statistics.stdev(ppls):.2f} ({mib:.1f} MiB)"
+            seed_dots.append((len(items), ppls, colour))
+        else:
+            text = f"{ppls[0]:.2f} ({mib:.1f} MiB, 1 run)"
+        items.append((tick, statistics.mean(ppls), text, colour))
+        name = tick.replace("\n", " ")
+        log += [("F3", f"{name}, seed {r['seed']}", SHOW, r["ppl"], r["run_id"]) for r in rows_]
+
+    if paper:  # report: highest perplexity at the top, lowest at the bottom (items run bottom-up)
+        order = sorted(range(len(items)), key=lambda i: items[i][1])
+        new_y = {old: new for new, old in enumerate(order)}
+        items = [items[i] for i in order]
+        seed_dots = [(new_y[y], ppls, colour) for y, ppls, colour in seed_dots]
+
     lines = ((refs["fp16"], "FP16"), (refs["uniform_w4a4"], "Uniform W4A4"))
     fig, ax = new_fig(1.45 + 0.5 * len(items))
     seeds = [p for _, ppls, _ in seed_dots for p in ppls]
@@ -545,7 +565,7 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
     dot_plot(ax, items[::-1], top_pad=0.6, refs=seeds, linear=(min(vals) - pad, max(vals) + 3 * pad))
     rl_colour = {LABEL["rl_joint"]: ACCENT, LABEL["rl_anchored"]: GREEN}
     for label in ax.get_yticklabels():  # RL rows in their marker colour; bold would squeeze the axis
-        if colour := rl_colour.get(label.get_text().split("\n")[0]):
+        if colour := rl_colour.get(label.get_text().split("\n")[0].split(",")[0]):
             label.set_color(colour)
     for y, ppls, colour in seed_dots:  # one small dot per seed, just under the mean
         ax.scatter(ppls, [y - 0.25] * len(ppls), s=14, color=colour, zorder=2, linewidths=0)
@@ -577,8 +597,23 @@ def f3_methods(refs, grid_select, grid_show, randoms, methods, note, out_dir, lo
         f"Off the axis: weight-only ({wo_cell}) {weight_only['ppl']:.2f}, FP16 {refs['fp16']['ppl']:.2f}, "
         f"uniform W4A4 {refs['uniform_w4a4']['ppl']:.1f}. Small dots: individual seeds."
     )
+    later_rows = [r for _, rows_, _ in later for r in rows_]
     rows = [r for *_, r in base_entries] + search_rows_all + randoms + [none] + [r for r, _ in lines]
+    rows += later_rows
     finish(fig, headline, foot, out_dir, f"f3_methods_{pct(F3_BUDGET)[:-1]}pct", rows)
+
+
+def later_results():
+    """--paper: the budget-filling uniform split (B9.3), tuned RL v2 and its control at the same cap (B8-B9),
+    by the run_ids the report's macros use, so Figure 4 shows what beats what on validation."""
+    import paper_numbers as pnum  # scripts/ is on sys.path when this file runs as a script
+
+    rows = pnum.load_rows()
+    return [
+        ("Uniform, filling\nthe budget", [rows[pnum.UNI_FILL_VAL]], BLUE),
+        ("RL v2, tuned\n(3 seeds, c 1.5)", [rows[i] for i in pnum.RL_FZ_VAL], GREEN),
+        ("Random v2\n(3 seeds, c 1.5)", [rows[i] for i in pnum.RAND_FZ_VAL], GREEN_LIGHT),
+    ]
 
 
 def f4_accounting(grid_select, grid_show, note, out_dir, log):
@@ -794,6 +829,10 @@ def main(argv=None):
     grid_rows, grid_paths = load_final(a.results_dir, [METHOD], a.allow_stub)
     ref_rows, ref_paths = load_final(a.results_dir, [m for m, *_ in F1_ROWS], a.allow_stub)
     run_rows, run_paths = load_final(a.results_dir, RUN_METHODS, a.allow_stub, required=False)
+    if a.paper:  # Random v2 seeds 1 and 2 (default cap) are registered step rows, not in final_*.jsonl
+        step = Path(a.results_dir) / RAND_V2_STEP
+        run_rows += [r for r in load_results(step) if r["method"] == "random_anchored"]
+        run_paths.append(step)
     methods = search_rows(run_rows, F3_BUDGET)
     key, grid_select, grid_show = pick_grid(grid_rows, a.env)
     check_grid(grid_select)
@@ -858,7 +897,8 @@ def main(argv=None):
         log.append(
             ("F2", f"noise-floor w {pct(r['config']['meta']['weight_frac'])}", SELECT, r["ppl"], r["run_id"])
         )
-    f3_methods(refs, grid_select, grid_show, randoms, methods, note, a.out, log, a.paper)
+    later = later_results() if a.paper else ()
+    f3_methods(refs, grid_select, grid_show, randoms, methods, note, a.out, log, a.paper, later)
     f4_accounting(grid_select, grid_show, note, a.out, log)
     if a.paper:
         f5_allocations(methods, grid_show, a.out, log)

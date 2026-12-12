@@ -44,6 +44,7 @@
   Code: \url{https://github.com/am-sh-19/rl-mixed-precision-quant}
 }
 
+\usepackage{needspace}
 \begin{document}
 
 \maketitle
@@ -340,55 +341,66 @@ We built a reproducible W4A4 system for TinyLlama~1.1B with two FP16 exception p
 \bibliographystyle{plain}
 {\small\bibliography{references}}
 
+\clearpage
 \appendix
+\begin{center}
+  {\LARGE\bfseries Appendix}
+\end{center}
+\vspace{0.5em}
 
 \section{Full uniform grid}
 \label{app:grid}
 
-\begin{table}[h]
-\caption{All 25 uniform splits: WikiText-2 validation perplexity and exception MiB (in parentheses; \texttt{memory.py}, 512-token reference, per linear). Grey cells exceed the 5\% budget (\nBudgetFiveMiB~MiB); bold is the best feasible cell, the anchor of \vtwo. Tesla T4, batch 8, deterministic, 1 run each; run\_ids in \texttt{paper/tables/joint\_grid.tex}.}
+\begin{table}[H]
+\caption{All 25 uniform splits: WikiText-2 validation perplexity and exception MiB (in parentheses; \texttt{memory.py}, 512-token reference, per linear). Grey cells exceed the 5\% budget (\nBudgetFiveMiB~MiB) and are not allowed; bold is the cell with the lowest perplexity among those that fit, the anchor of \vtwo. Tesla T4, batch 8, deterministic, 1 run each; run\_ids in \texttt{paper/tables/joint\_grid.tex}.}
 \label{tab:grid}
 \centering\small
 \input{tables/joint_grid}
 \end{table}
 
-\begin{figure}[h]
+\begin{figure}[H]
   \centering
   \includegraphics[width=0.6\linewidth]{f2_joint_grid.pdf}
-  \caption{Validation perplexity and exception MiB of the 25 uniform splits. Cells beyond the line exceed the 5\% budget (\nBudgetFiveMiB~MiB); the outlined cell is the best feasible one on the validation subset, and also on full validation.}
+  \caption{Validation perplexity and exception MiB of the 25 uniform splits. Grey cells beyond the line exceed the 5\% budget (\nBudgetFiveMiB~MiB) and are not allowed; the outlined cell has the lowest perplexity among the cells that fit, on the validation subset and on full validation.}
   \label{fig:grid}
 \end{figure}
 
-\section{Validation perplexity by method and the effect of context length}
+\clearpage
+\section{Validation perplexity by method}
 \label{app:figs}
 
-\begin{figure}[h]
+Figure~\ref{fig:methods} plots the validation results of the searches on the original grid (Table~\ref{tab:main}) against the uniform and static baselines.
+
+\begin{figure}[H]
   \centering
-  \begin{minipage}[b]{0.56\linewidth}\centering
-    \includegraphics[width=\linewidth]{f3_methods_5pct.pdf}
-    \caption{Validation perplexity by method at the 5\% budget. Small dots are individual seeds. \vone{} and \rvone{} use \nRlEvals{} evaluations per seed; \vtwo{} and \rvtwo{} use the untuned default ($c=2$), seed 0 and \nRlVtwoEvals{} evaluations, in the same environment as the grid. Tuned \vtwo{} and the later methods are in Tables~\ref{tab:main} and~\ref{tab:test}.}
+    \includegraphics[width=0.7\linewidth]{f3_methods_5pct.pdf}
+    \caption{Validation perplexity by method at the 5\% budget. Small dots are individual seeds. \vone{} and \rvone{} use \nRlEvals{} evaluations per seed; \vtwo{} and \rvtwo{} use the untuned default ($c=2$) and \nRlVtwoEvals{} evaluations (\vtwo{}: seed 0; \rvtwo{}: 3 seeds), on the same GPU, batch size and PyTorch version as the grid. Three rows are later results: tuned \vtwo{} and \rvtwo{} at the same cap ($c=1.5$, 3 seeds each), and the budget-filling uniform split; the other later methods are in Table~\ref{tab:test}.}
     \label{fig:methods}
-  \end{minipage}\hfill
-  \begin{minipage}[b]{0.41\linewidth}\centering
-    \includegraphics[width=\linewidth]{f4_accounting.pdf}
-    \caption{Margin of the best uniform split with $w>0$ over the best activation-only split at 5\%, with the measured cells re-costed at other contexts. ``Per linear'' is our accounting; ``shared inputs'' stores the outliers of a tensor read by several layers only once.}
-    \label{fig:context}
-  \end{minipage}
 \end{figure}
 
+\Needspace{0.45\textheight}
 \section{Allocations of the reported configurations}
 \label{app:alloc}
 
-\begin{figure}[h]
+Figure~\ref{fig:alloc} shows how each reported configuration spreads its weight-channel and activation-outlier fractions over the 22 decoder blocks.
+
+\begin{figure}[H]
   \centering
   \includegraphics[width=0.8\linewidth]{f5_allocations.pdf}
-  \caption{Per-block allocations of the reported configurations: weight-channel fraction (left) and activation-outlier fraction (right) in each of the 22 decoder blocks. \vone{} spends its weight budget in the first blocks and leaves late blocks at the activation floor; \vtwo{} and \rvtwo{} (untuned default, seed 0) stay within one grid step of the uniform split (bottom row).}
+  \caption{Per-block allocations of the reported configurations: weight-channel fraction (left) and activation-outlier fraction (right) in each of the 22 decoder blocks. \vone{} spends its weight budget in the first blocks and leaves late blocks at the activation floor; \vtwo{} (untuned default, seed 0) and \rvtwo{} (untuned default, 3 seeds) stay within one grid step of the uniform split (bottom row).}
   \label{fig:alloc}
 \end{figure}
 
+\Needspace{0.45\textheight}
 \section{Exception memory depends on context length}
 \label{sec:context}
 
+\begin{figure}[H]
+  \centering
+    \includegraphics[width=0.55\linewidth]{f4_accounting.pdf}
+    \caption{Margin of the best uniform split with $w>0$ over the best activation-only split at 5\%, with the measured cells re-costed at other contexts. ``Per linear'' is our accounting; ``shared inputs'' stores the outliers of a tensor read by several layers only once.}
+    \label{fig:context}
+\end{figure}
 
 Protected activations are runtime memory, so the same allocation costs more at longer contexts. When the measured grid cells are re-costed under our per-linear accounting (Figure~\ref{fig:context}), the joint split beats activation-only at 256 and 512 tokens; at 1,024 the best feasible cell is activation-only, and at 2,048 no cell with weight protection fits. If outliers of shared inputs are stored once, the joint split wins at every context we tried. Our conclusions therefore hold for a 512-token reference context and this accounting, not in general.
 
@@ -459,8 +471,5 @@ python scripts/run_hellaswag.py
 python scripts/paper_numbers.py && python scripts/make_figures.py --paper
 \end{verbatim}
 }
-
-\newpage
-\input{checklist}
 
 \end{document}
