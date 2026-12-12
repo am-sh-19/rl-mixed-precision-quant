@@ -8,7 +8,7 @@
 \item {\bf Claims}
     \item[] Question: Do the main claims made in the abstract and introduction accurately reflect the paper's contributions and scope?
     \item[] Answer: \answerYes{}
-    \item[] Justification: The abstract and Section~\ref{sec:intro} state the question, the system and the main findings, including that unanchored RL does not beat the uniform split, that anchored RL beats random search in the same space on 3 seeds on the test split (validation supports this but crosses library versions), that its tuning used evaluations random search did not get, and that its comparison with a uniform split of equal memory is not settled (Sections~\ref{sec:main}, \ref{sec:frozen}, \ref{sec:discussion}).
+    \item[] Justification: The abstract and Section~\ref{sec:intro} state the question, the system and the main findings: a memory-matched uniform split beats every RL design on the TinyLlama test split, anchored RL beats random search only in some settings, and the Qwen2.5-7B result is a tie under the rule fixed in advance (Sections~\ref{sec:test}, \ref{sec:qwen}, \ref{sec:discussion}).
     \item[] Guidelines:
     \begin{itemize}
         \item The answer \answerNA{} means that the abstract and introduction do not include the claims made in the paper.
@@ -87,7 +87,7 @@
 \item {\bf Experimental setting/details}
     \item[] Question: Does the paper specify all the training and test details (e.g., data splits, hyperparameters, how they were chosen, type of optimizer) necessary to understand the results?
     \item[] Answer: \answerYes{}
-    \item[] Justification: Section~\ref{sec:setup} (data, splits, matching, hardware), Section~\ref{sec:frozen} (how the \vtwo{} settings were tuned and frozen) and the appendix (search settings).
+    \item[] Justification: Section~\ref{sec:setup} (data, splits, matching, hardware), Appendix~\ref{app:tuning} (how the \vtwo{} settings were tuned and frozen) and the search-settings table in the appendix.
     \item[] Guidelines:
     \begin{itemize}
         \item The answer \answerNA{} means that the paper does not include experiments.
@@ -115,7 +115,7 @@
 \item {\bf Experiments compute resources}
     \item[] Question: For each experiment, does the paper provide sufficient information on the computer resources (type of compute workers, memory, time of execution) needed to reproduce the experiments?
     \item[] Answer: \answerYes{}
-    \item[] Justification: Section~\ref{sec:setup} reports the hardware (one Colab Tesla T4) and the search wall-clock time per method, and Section~\ref{sec:frozen} reports the evaluations spent on tuning.
+    \item[] Justification: Section~\ref{sec:setup} reports the hardware (one Colab Tesla T4 for TinyLlama; Section~\ref{sec:qwen}: one NVIDIA L4 for Qwen2.5-7B) and the search wall-clock time per method, and Appendix~\ref{app:tuning} reports the evaluations spent on tuning.
     \item[] Guidelines:
     \begin{itemize}
         \item The answer \answerNA{} means that the paper does not include experiments.
