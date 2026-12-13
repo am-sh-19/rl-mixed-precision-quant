@@ -443,8 +443,9 @@ def f2_joint_grid(grid_select, grid_show, spread, note, out_dir, log, paper=Fals
         else ""
     )
     foot = (
-        f"Val ppl; MiB per memory.py ({REF_TOKENS} tok, per linear). Grey: over {pct(max(BUDGETS))}. "
-        f"Best cells picked on val_subset. {tie}a = 0: activations unprotected; w > 0 cells span "
+        f"Validation perplexity; MiB per memory.py ({REF_TOKENS} tok, per linear). "
+        f"Grey: over {pct(max(BUDGETS))}. Best cells picked on the 64-window validation subset. "
+        f"{tie}a = 0: activations unprotected; w > 0 cells span "
         f"{(max(col0) - min(col0)) / min(col0):.0%}, no trend. {note}"
     )
     finish(
