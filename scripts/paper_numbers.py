@@ -69,6 +69,8 @@ RAND3_VAL = ("1462a9f5", "7dd16251", "f65d68f4")  # B10.1-04..06
 RAND3_TEST = ("f4aa5677", "c56fd3da", "163c7dfe")  # B10.3-04..06
 RL3_LONG_VAL = ("e05fdd41", "5355b3bb", "5118eff2")  # B10.2: the RL v3 runs continued to 600 evaluations
 UNI_WIN = "d4a5ad07"  # B10.4-01: uniform split rescored with per-window losses
+UNI_RUNNERS_WIN = ("a1c48e75", "7f139fe0")  # B10.4-02, -03: the sweep's 2nd and 3rd on the quick subset
+UNI_TRIALS = "results/B9.3-02.trials.jsonl"  # the 21 quick-subset scores of the uniform_fill sweep
 RL3_WIN = ("ff9e4e2f", "92809bad", "ae958f55")  # B10.4-04..06
 RAND3_WIN = ("126e863e", "c984cd50", "339c25d6")  # B10.4-07..09
 PROXY_VAL, PROXY_TEST, PROXY_WIN = "7f706046", "e0c158e6", "f662c7a4"  # B12.4-01, -03, -02
@@ -226,7 +228,11 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "UniFillTestPpl": ("ppl", (UNI_FILL_TEST,), 2),
     "UniFillMiB": ("mib", (UNI_FILL_TEST,), 1),
     "UniFillEvals": ("n", (UNI_FILL_TEST,), 0),
+    "UniSweepRangePct": ("sweeprange", (UNI_FILL_VAL,), 0),
     "UniFillVsJointPct": ("lower", ("46cde15f", UNI_FILL_VAL), 1),
+    "UniRunnerGapMin": ("hgapmin", (UNI_WIN,) + UNI_RUNNERS_WIN, 2),
+    "UniRunnerGapMax": ("hgapmax", (UNI_WIN,) + UNI_RUNNERS_WIN, 2),
+    "UniRunnerGapSig": ("hgapsig", (UNI_WIN,) + UNI_RUNNERS_WIN, 0),
     "ProxyAtUni": ("atuni", (UNI_FILL_VAL, PROXY_VAL), 0),
     "RlThreeAtUniMax": ("atuni", (UNI_FILL_VAL,) + RL3_VAL, 0),
     "UniFillWPct": ("wfrac", (UNI_FILL_TEST,), 2),
@@ -429,6 +435,12 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
         pair = lambda a: (a["weight_frac"], a["act_frac"])  # noqa: E731
         uni = pair(r[0]["config"]["allocs"][0])
         return max(sum(pair(a) == uni for a in x["config"]["allocs"]) for x in r[1:])
+    if kind == "sweeprange":  # worst over best quick-subset score of the uniform_fill sweep, as %
+        sub = [x["ppl"] for x in pn.load_rows(UNI_TRIALS).values() if x["split"] == "val_subset"]
+        n = r[0]["n_configs_evaluated"]
+        if len(sub) != n:
+            raise SystemExit(f"{UNI_TRIALS}: {len(sub)} quick-subset trials, row says {n}")
+        return 100 * (max(sub) / min(sub) - 1)
     if kind == "relpct":
         return 100 * abs(r[1]["ppl"] - r[0]["ppl"]) / r[0]["ppl"]
     if kind in ("latefloor_min", "latefloor_max", "earlyw", "earlyw_min", "earlyw_max"):
