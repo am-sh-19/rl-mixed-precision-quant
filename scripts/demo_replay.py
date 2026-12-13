@@ -30,7 +30,6 @@ from rlmpq.evaluator import SalienceStats
 from rlmpq.memory import budget_bytes
 from rlmpq.results import load_results
 from rlmpq.rl.env import AllocationEnv
-from window_intervals import as_ratio, paired_gap, window_losses
 
 TEMPLATE = Path(__file__).with_name("demo_replay_template.html")
 OUT = Path("docs/demo/replay.html")
@@ -39,7 +38,7 @@ MIB = 2**20
 
 # Per model: (key, label, kind, validation run_id) for each replayed allocation; test rows link back through
 # meta.selected_from. Trial logs give the search curves. TinyLlama alone has per-layer errors (B12.4) and
-# per-window losses (B10.4, B12.4); Qwen2.5-7B has neither yet.
+# per-window losses (B10.4, B12.4); Qwen2.5-7B has per-window losses (B14.1) but no per-layer errors.
 MODELS = [
     {
         "key": "tinyllama",
@@ -80,7 +79,7 @@ MODELS = [
         "training": {"rl0": "B11.2-03", "rl1": "B11.2-04", "rl2": "B11.2-05", "rand0": "B11.2-06"},
         "err_table": None,
         "policy_probs": False,
-        "window_files": (),
+        "window_files": ("B14.1.jsonl",),
     },
 ]
 
@@ -235,10 +234,6 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
             assert [(w, a) for w in g["fine_weight_fracs"] for a in g["fine_act_fracs"]] == list(env.actions)
         if kind == "exact":
             assert cfg.key() == exact_cfg.key(), "committed B12.4-01 allocation differs from the solver's"
-        held = None
-        if rid != uni and rid in windows:
-            gap = paired_gap(window_losses(windows[rid]), window_losses(windows[uni]))
-            held = [as_ratio(x, tpw) for x in gap]
         steps = replay(env, cfg, err)
         if kind in ("rl", "random"):
             assert all(s["allowed"] for s in steps), f"{rid}: a choice the environment blocks"
@@ -263,7 +258,6 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
                 "quick": quick(rid),
                 "val": row["ppl"],
                 "test": tests[rid]["ppl"],
-                "held_out": held,
                 "mib": row["exception_bytes"] / MIB,
                 "evals": row["n_configs_evaluated"],
                 "steps": steps,
@@ -280,10 +274,20 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
         ]
         return {"ppl": r[0]["ppl"], "run_id": r[0]["run_id"]}
 
-    training = {}
-    for key, exp in m["training"].items():
-        trials = [r for r in load_results(results / f"{exp}.trials.jsonl") if r["split"] == "val_subset"]
-        training[key] = [r["ppl"] for r in trials]
+    # The page follows one run per search method: the seed with the best full-validation score, the same
+    # rule each search uses to pick its own result. Seed-to-seed variation and intervals are in the report.
+    training, shown = {}, []
+    for e in episodes:
+        if e["kind"] in ("rl", "random"):
+            same = [x for x in episodes if x["kind"] == e["kind"]]
+            if e is not min(same, key=lambda x: x["val"]):
+                continue
+            exp = m["training"][e["key"]]
+            trials = [r for r in load_results(results / f"{exp}.trials.jsonl") if r["split"] == "val_subset"]
+            e["key"] = "rl" if e["kind"] == "rl" else "rand"
+            e["label"] += f" (best of {len(same)} seeds on validation)"
+            training[e["key"]] = [r["ppl"] for r in trials]
+        shown.append(e)
     return {
         "key": m["key"],
         "label": m["label"],
@@ -298,7 +302,7 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
         "uniform_quick": quick(uni),
         "fp16_test": ref("fp16"),
         "w4a4_test": ref("uniform_w4a4"),
-        "episodes": episodes,
+        "episodes": shown,
         "training": training,
     }
 

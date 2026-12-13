@@ -97,6 +97,21 @@ Rows (`run_id`; the validation row each test row scores is in its `selected_from
 | Poster PDF on Canvas (one per team) | **Wed Dec 2, 23:59** |
 | Final report | Sun Dec 13, 23:59 |
 
+## Reproduce the report and the demo
+
+```bash
+uv venv && uv pip install -e ".[model,rl,dev]"
+scripts/reproduce.sh            # every report number, table and figure, the demo page and the PDF, from results/
+scripts/reproduce.sh --list     # experiment steps that can be rerun on a GPU
+scripts/reproduce.sh --rerun b14.1
+```
+
+The default run needs no GPU and takes under a minute. It recomputes every number in the report from the committed rows in `results/` (each traced to a `run_id` in `docs/EXPERIMENTS.md`), stops if any differs from the committed report, and then rebuilds the figures, `paper/main.pdf` (with `latexmk` or `tectonic`) and the demo. `--rerun STEP` reruns one step from `--list` on a Colab GPU, appends its rows to `results/` and rebuilds the report, which still cites the committed run_ids.
+
+### Demo
+
+Live: <https://rlq-allocation-replay.stephxu700296.chatgpt.site/>. `docs/demo/replay.html` is an interactive replay of how each method spends the FP16 budget, layer by layer, for TinyLlama 1.1B and Qwen2.5-7B. At every layer it shows the options that layer had, what each costs in memory, which ones the budget blocked, and the option the method picked; for the TinyLlama RL policy it also shows the policy's own probability for each option, recovered by replaying its training exactly (B13.1). It is one self-contained page that opens in any browser, rebuilt from committed rows by `scripts/demo_replay.py`.
+
 ## Quickstart
 
 ```bash

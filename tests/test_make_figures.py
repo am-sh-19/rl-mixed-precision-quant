@@ -334,7 +334,10 @@ def test_paper_mode_adds_random_v2_and_allocations_and_keeps_poster_budgets(resu
         "f3_methods_5pct",
         "f4_accounting",
         "f5_allocations",
+        "f6_heldout",
     }
+    # F6 plots the report's held-out intervals: 7 TinyLlama picks and 6 Qwen2.5-7B picks, from committed rows
+    assert sum(fig == "F6" for fig, *_ in log) == 13
     f3 = {what: rid for fig, what, _, _, rid in log if fig == "F3"}
     assert f3["Random v2 (n=300)"] == "random_anchored" and f3["RL v2 (n=300)"] == "rl_anchored"
     assert not any("10%" in what for _, what, *_ in log)  # report variants show the 5% budget only

@@ -12,7 +12,9 @@ F4 f4_accounting      joint vs activation-only gap at other reference contexts a
 
 --paper writes the report's variants to paper/figures: F2-F4 at the 5% budget only (the one budget searched),
 F3 with Random v2 (random_anchored, the matched control for RL v2) and no in-image title, and
-F5 f5_allocations, the per-block (weight, activation) fractions each search method chose.
+F5 f5_allocations, the per-block (weight, activation) fractions each search method chose, and
+F6 f6_heldout, each searched pick against the uniform split on held-out validation windows, with
+95% intervals.
 
 The joint grid is the one (GPU, batch size, torch, calibration draw) block of final_joint_grid.jsonl with all
 25 cells on both splits; the reference rows come from their own final files, in the same environment when
@@ -616,6 +618,51 @@ def later_results():
     ]
 
 
+def f6_heldout(out_dir, log):
+    """--paper: each searched pick against the uniform split on the validation windows no search selected on,
+    with its 95% paired block-bootstrap interval; TinyLlama at 5% (B10.4, B12.4) and Qwen2.5-7B at 2.5%
+    (B14.1).
+    Run_ids are the report's (paper_numbers.py), so the figure and the text cite the same rows."""
+    import paper_numbers as pnum
+
+    rows = pnum.load_rows()
+    panels = (
+        (
+            "TinyLlama 1.1B, 5% budget",
+            pnum.UNI_WIN,
+            [
+                ("RL v3", pnum.RL3_WIN, GREEN),
+                ("Random v3", pnum.RAND3_WIN, BLUE),
+                ("Proxy", (pnum.PROXY_WIN,), MUTED),
+            ],
+        ),
+        (
+            "Qwen2.5-7B, 2.5% budget",
+            pnum.QW_UNI_WIN,
+            [("RL", pnum.QW_RL_WIN, GREEN), ("Random", pnum.QW_RAND_WIN, BLUE)],
+        ),
+    )
+    fig, axes = new_fig(3.9, nrows=2, sharex=True, height_ratios=[7, 6])
+    for ax, (title, uni, groups) in zip(axes, panels, strict=True):
+        style(ax, "x")
+        items = []
+        for name, ids, colour in groups:
+            for i, rid in enumerate(ids):
+                g, lo, hi = pnum.held_out_gap(rows[rid], rows[uni])
+                items.append((name if len(ids) == 1 else f"{name}, seed {i}", g, lo, hi, colour))
+                log.append(("F6", f"{title[:14]} {items[-1][0]} (held-out %)", "val", g, rid))
+        for y, (_, g, lo, hi, colour) in zip(range(len(items) - 1, -1, -1), items, strict=True):
+            ax.plot([lo, hi], [y, y], color=colour, linewidth=2, solid_capstyle="round")
+            ax.scatter(g, y, s=40, color=colour, zorder=3, edgecolors="white", linewidths=1)
+        ax.axvline(0, color=INK, linewidth=0.8)
+        ax.set_yticks(range(len(items) - 1, -1, -1), [it[0] for it in items], color=INK, fontsize=SMALL)
+        ax.set_title(title, color=INK, fontsize=SMALL, loc="left")
+    axes[-1].set_xlabel(
+        "held-out perplexity vs. the uniform split (%); left of 0 is better", color=BODY, fontsize=SMALL
+    )
+    finish(fig, None, None, out_dir, "f6_heldout", [])
+
+
 def f4_accounting(grid_select, grid_show, note, out_dir, log):
     def gap(b, shared, t):
         """(% lower SHOW ppl of best joint than best activation-only cell, their rows, cells), or None."""
@@ -902,6 +949,7 @@ def main(argv=None):
     f4_accounting(grid_select, grid_show, note, a.out, log)
     if a.paper:
         f5_allocations(methods, grid_show, a.out, log)
+        f6_heldout(a.out, log)
     k = POSTER_W / FIG_W
     print(
         f"placed {POSTER_W:.1f} in wide: x{k:.2f}; title {TITLE * k:.1f} pt, main {MAIN * k:.1f}, "

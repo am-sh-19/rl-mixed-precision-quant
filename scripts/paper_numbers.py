@@ -1,6 +1,6 @@
 """Write paper/numbers.tex and paper/tables/*.tex: every report number the poster lacks, from named run_ids.
 
-    python scripts/paper_numbers.py            # writes paper/numbers.tex and paper/tables/joint_grid.tex
+    python scripts/paper_numbers.py            # writes paper/numbers.tex and paper/tables/*.tex
     python scripts/paper_numbers.py --check    # fails if either file is stale
 
 Built on scripts/poster_numbers.py (same row loading, refusals and kinds); the report \\input's both
@@ -12,6 +12,7 @@ memory sizes from src/rlmpq/memory.py and rlmpq.joint_grid.cost_bytes.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import statistics
 import sys
@@ -77,6 +78,11 @@ QW_RL_TEST = ("28877072", "855e1e01", "065a6f5f")  # B11.3-04..06
 QW_RAND_TEST = ("b0efc3aa", "ae9592da", "6a5639eb")  # B11.3-07..09
 QW_RL_VAL = ("a626a5ab", "35e12811", "2787c8d6")  # B11.2-03..05
 QW_FP_TEST, QW_W4A16_VAL, QW_W4A4_VAL, QW_UNI_VAL = "e0165c1e", "1105def2", "7ff629d2", "b43bf105"
+QW_RAND_VAL = ("5f70f960", "97d056d5", "bf9312f5")  # B11.2-06..08
+# B14.1: the seven Qwen2.5-7B validation picks rescored with per-window losses (uniform, RL 0-2, random 0-2)
+QW_UNI_WIN = "3cb85c65"
+QW_RL_WIN = ("87441c82", "3b011e5d", "25715421")
+QW_RAND_WIN = ("f1187f9f", "6b925450", "f9ec412b")
 # B12.1 rescored these validation rows in the test session's environment: (original, rescoring)
 RESCORED = (
     ("a730d399", "6a993908"),
@@ -110,7 +116,7 @@ SAME_ENV = (  # groups that must share ENV_KEYS
 #   hgap / hgaplo / hgaphi: rows (pick, uniform) with per-window losses: held-out (non-quick-slice) validation
 #     perplexity change of pick against uniform, %, and its 95% paired block-bootstrap interval
 #   hgapmin / hgapmax / hgapsig: rows (uniform, *picks): smallest / largest change, and how many picks have an
-#     interval wholly above zero
+#     interval wholly above zero; hgapbelow: how many have an interval wholly below zero
 #   minusrange: rows (uniform, *group): U - spread of the group (the B10 and B12.4 threshold)
 #   rulethresh: rows (uniform, *rl): U - max(spread of rl, 1% of U), the B11 decision threshold
 #   earlyw: mean over the rows of the share (%) of weight-sidecar bytes spent in the first 22 - LATE blocks;
@@ -288,6 +294,14 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "QwEvals": ("nall", QW_RL_TEST + QW_RAND_TEST, 0),
     "QwRlMiBMin": ("minmib", QW_RL_TEST, 1),
     "QwRlMiBMax": ("maxmib", QW_RL_TEST, 1),
+    # B14.1: Qwen2.5-7B held-out validation windows, each pick paired against the uniform split
+    "QwHeldWindows": ("heldwin", (QW_UNI_WIN,), 0),
+    "QwRlHeldBelow": ("hgapbelow", (QW_UNI_WIN, *QW_RL_WIN), 0),
+    "QwRandHeldBelow": ("hgapbelow", (QW_UNI_WIN, *QW_RAND_WIN), 0),
+    "QwHeldGapMin": ("hgapmin", (QW_UNI_WIN, *QW_RL_WIN, *QW_RAND_WIN), 2),
+    "QwHeldGapMax": ("hgapmax", (QW_UNI_WIN, *QW_RL_WIN, *QW_RAND_WIN), 2),
+    "QwRlZeroHeldGap": ("hgap", (QW_RL_WIN[0], QW_UNI_WIN), 2),
+    "QwRlZeroHeldHi": ("hgaphi", (QW_RL_WIN[0], QW_UNI_WIN), 2),
 }
 
 
@@ -306,6 +320,9 @@ def load_rows() -> dict[str, dict]:
             continue
         if step not in registered:
             raise SystemExit(f"{path.name}: step {step} has no heading in docs/EXPERIMENTS.md")
+        lines = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+        if lines and not any("run_id" in x for x in lines):  # replay records (B13.1), not scored rows
+            continue
         for rid, r in pn.load_rows(f"results/{path.name}").items():
             if rid in rows:
                 raise SystemExit(f"run_id {rid} appears twice ({path.name})")
@@ -382,13 +399,16 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
     if kind == "heldwin":
         return len(r[0]["window_nll"]) - VAL_SUBSET_WINDOWS
     if kind.startswith("hgap"):
-        gaps = [held_out_gap(x, r[0]) for x in r[1:]] if kind in ("hgapmin", "hgapmax", "hgapsig") else None
+        group = ("hgapmin", "hgapmax", "hgapsig", "hgapbelow")
+        gaps = [held_out_gap(x, r[0]) for x in r[1:]] if kind in group else None
         if kind == "hgapmin":
             return min(g[0] for g in gaps)
         if kind == "hgapmax":
             return max(g[0] for g in gaps)
         if kind == "hgapsig":
             return sum(g[1] > 0 for g in gaps)
+        if kind == "hgapbelow":
+            return sum(g[2] < 0 for g in gaps)
         return held_out_gap(r[0], r[1])[("hgap", "hgaplo", "hgaphi").index(kind)]
     if kind == "meanmib":
         return statistics.mean(x["exception_bytes"] / MIB for x in r)
@@ -499,10 +519,49 @@ def render_grid(rows: dict[str, dict]) -> str:
     return "\n".join(out) + "\n"
 
 
+def render_qwen(rows: dict[str, dict]) -> str:
+    """Qwen2.5-7B per seed: full-validation and test perplexity, MiB, and the B14.1 held-out change against
+    the uniform split with its 95% interval. Each B14.1 row must reproduce its source's validation score."""
+    uni_win = rows[QW_UNI_WIN]
+    groups = [
+        ("Uniform split", ((QW_UNI_VAL, QW_UNI_TEST, QW_UNI_WIN),)),
+        ("RL", tuple(zip(QW_RL_VAL, QW_RL_TEST, QW_RL_WIN, strict=True))),
+        ("Random search", tuple(zip(QW_RAND_VAL, QW_RAND_TEST, QW_RAND_WIN, strict=True))),
+    ]
+    out = [
+        "% Generated by scripts/paper_numbers.py (B11.2, B11.3, B14.1). Do not edit.",
+        "\\begin{tabular}{@{}llrrrr@{}}",
+        "\\toprule",
+        "Method & Seed & Val ppl & Test ppl & MiB & Held-out change vs.\\ uniform [95\\% interval] \\\\",
+        "\\midrule",
+    ]
+    for label, members in groups:
+        for i, (val, test, win) in enumerate(members):
+            v, t, w = rows[val], rows[test], rows[win]
+            if w["config"]["meta"]["selected_from"] != val or abs(w["ppl"] / v["ppl"] - 1) > 1e-9:
+                raise SystemExit(f"{win} does not reproduce {val}")
+            if t["config"]["meta"]["selected_from"] != val:
+                raise SystemExit(f"{test} is not the test score of {val}")
+            if win == QW_UNI_WIN:
+                gap = "reference"
+            else:
+                g, lo, hi = held_out_gap(w, uni_win)
+                gap = f"${g:+.2f}\\%$ [${lo:+.2f}$, ${hi:+.2f}$]"
+            seed = "--" if len(members) == 1 else str(i)
+            name = label if i == 0 else ""
+            mib = t["exception_bytes"] / MIB
+            out.append(f"{name} & {seed} & {v['ppl']:.3f} & {t['ppl']:.3f} & {mib:.1f} & {gap} \\\\")
+        if label != groups[-1][0]:
+            out.append("\\addlinespace")
+    out += ["\\bottomrule", "\\end{tabular}"]
+    return "\n".join(out) + "\n"
+
+
 def outputs(rows: dict[str, dict]) -> dict[Path, str]:
     return {
         ROOT / "paper/numbers.tex": render_numbers(rows),
         ROOT / "paper/tables/joint_grid.tex": render_grid(rows),
+        ROOT / "paper/tables/qwen_seeds.tex": render_qwen(rows),
     }
 
 
