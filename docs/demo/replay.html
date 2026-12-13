@@ -91,7 +91,7 @@ code{font-size:13px;overflow-wrap:anywhere}
 <main>
 <h1>RLQ: RL-Guided Mixed-Precision Quantization</h1>
 <p class="sub">4-bit weights and activations, plus a fixed FP16 budget split across decoder layers</p>
-<p class="lede">Every method gives each decoder layer one of the same 9 options: a share of weight channels and a share of activation outliers kept in FP16 (BF16 for Qwen2.5-7B), while the total stays within the budget. Step through the layers to see each one's options, their cost, and the choice made.</p>
+<p class="lede">Each decoder layer keeps a share of its weight channels and a share of its activation outliers in FP16 (BF16 for Qwen2.5-7B), and the total must stay within the budget. The uniform split gives every layer the same shares, the best of a sweep of even settings. RL, random search and the exact allocation then choose, layer by layer, among 9 options centred on that setting. Step through the layers to see each one's options, their cost, and the choice made.</p>
 
 <div class="chips" id="models" role="group" aria-label="Model"></div>
 <p class="note" id="setup"></p>
