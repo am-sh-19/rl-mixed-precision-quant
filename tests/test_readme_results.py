@@ -1,4 +1,4 @@
-"""The README's results blocks must equal what scripts/b9_table.py and b10_table.py render from the rows."""
+"""The README's results blocks must equal what scripts/b9_table.py, b10_table.py and b11_table.py render."""
 
 from pathlib import Path
 
@@ -20,3 +20,12 @@ def test_readme_b10_block_matches_committed_rows(monkeypatch):
 
     text = (ROOT / "README.md").read_text()
     assert b10_table.readme_block(text, b10_table.BEGIN, b10_table.END) == b10_table.render()
+
+
+def test_readme_b11_block_matches_committed_rows(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    import b11_table
+
+    text = (ROOT / "README.md").read_text()
+    assert b11_table.readme_block(text, b11_table.BEGIN, b11_table.END) == b11_table.render()
