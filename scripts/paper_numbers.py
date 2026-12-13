@@ -229,6 +229,10 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "UniFillMiB": ("mib", (UNI_FILL_TEST,), 1),
     "UniFillEvals": ("n", (UNI_FILL_TEST,), 0),
     "UniSweepRangePct": ("sweeprange", (UNI_FILL_VAL,), 0),
+    "UniSweepZeroGainPct": ("sweepzerogain", (UNI_FILL_VAL,), 1),
+    "UniSweepZeroAPct": ("sweepzeroa", (UNI_FILL_VAL,), 2),
+    "UniSweepHalfGainPct": ("sweephalfgain", (UNI_FILL_VAL,), 1),
+    "RlOneVsFillPct": ("pct", (UNI_FILL_VAL,) + RL_SEEDS, 1),  # RL v1 mean above the sweep's pick
     "UniFillVsJointPct": ("lower", ("46cde15f", UNI_FILL_VAL), 1),
     "UniRunnerGapMin": ("hgapmin", (UNI_WIN,) + UNI_RUNNERS_WIN, 2),
     "UniRunnerGapMax": ("hgapmax", (UNI_WIN,) + UNI_RUNNERS_WIN, 2),
@@ -441,6 +445,14 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
         if len(sub) != n:
             raise SystemExit(f"{UNI_TRIALS}: {len(sub)} quick-subset trials, row says {n}")
         return 100 * (max(sub) / min(sub) - 1)
+    if kind in ("sweepzerogain", "sweepzeroa", "sweephalfgain"):  # sweep trials at w = 0 and w = 0.5%
+        trials = [x for x in pn.load_rows(UNI_TRIALS).values() if x["split"] == "val_subset"]
+        at = {x["config"]["allocs"][0]["weight_frac"]: x for x in trials}
+        best = min(x["ppl"] for x in trials)
+        if kind == "sweepzeroa":
+            return 100 * at[0.0]["config"]["allocs"][0]["act_frac"]
+        w = 0.0 if kind == "sweepzerogain" else 0.005
+        return 100 * (1 - best / at[w]["ppl"])
     if kind == "relpct":
         return 100 * abs(r[1]["ppl"] - r[0]["ppl"]) / r[0]["ppl"]
     if kind in ("latefloor_min", "latefloor_max", "earlyw", "earlyw_min", "earlyw_max"):
