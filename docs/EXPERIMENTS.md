@@ -347,3 +347,35 @@ No RL and no search over perplexity. For each of RL v3's nine per-block choices,
 **B13.1-01 to -03 (T4, 2026-12-11, `results/B13.1.jsonl`).** Episode 0 matched for all three seeds, so PPO's initial weights and first samples reproduce on the T4, but every run diverged at episode 1, before any policy update. Cause: in the original runs, each configuration scored for the first time went through `stored_exception_bytes`, which draws a random fp16 probe (512 tokens) for each of the 154 quantized linears on the GPU's default random stream, the stream PPO samples actions from. B13.1-04 to -06 make the same draws, in module order, after each first-seen configuration (repeats came from the evaluation cache and drew nothing); the reference score of the anchor is taken before PPO seeds the generator, so it needs none.
 
 **B13.1-04 to -06 outcome: exact.** With the evaluation's random draws replayed, all three RL v3 runs reproduce every logged episode in order on a T4 (`results/B13.1.jsonl`, same torch build as B10.1), so the recorded probabilities are those of the policies that produced the committed picks. Each of B13.1-04 to -06 ran three times in one session (two commands that timed out on the client kept running on the VM); the three copies were identical to the last digit, and one of each is committed.
+
+## B14: is RL's small Qwen2.5-7B gain larger than the noise?
+
+### B14.1: per-window validation losses for the seven Qwen2.5-7B picks (validation only)
+
+**Why.** At 2.5% on Qwen2.5-7B all three RL test scores (B11.3-04 to -06) are below the uniform split (B11.3-01), by 0.08% to 0.24%, but no committed row has per-window losses, so the gaps have no interval. On TinyLlama, B10.4 showed that gaps of this size can be window noise.
+
+**How.** `scripts/window_rescore.py` (now model-aware: the source row's model, `--offload-base` for 7B on an L4) rescores each pick on full validation with per-window losses; each must reproduce its committed validation score (same L4 environment, `--match-env results/B11.1.jsonl`, batch size 4) and calibration hash. Test is not evaluated. `scripts/window_intervals.py` then gives paired block-bootstrap 95% intervals (blocks of 10 windows, 10,000 resamples, seed 0; blocks of 5 and 20 as a sensitivity check) on the 448 validation windows outside the quick subset that every search selected on.
+
+**Rule, fixed before running.** RL's 7B gain over the uniform split counts as real only if all three RL picks' block-10 intervals against the uniform split lie entirely below zero (lower perplexity). If any interval includes zero, the gain is not distinguishable from window noise. RL against random search is reported alongside (each RL pick against each random pick), as description, not as part of the rule.
+
+| Run | Source | Source run_id | Status |
+|---|---|---|---|
+| B14.1-01 | uniform split, 2.5% (B11.1-05) | b43bf105 | done: `3cb85c65`, validation reproduced exactly |
+| B14.1-02 to B14.1-04 | RL seeds 0-2 (B11.2-03 to -05) | a626a5ab, 35e12811, 2787c8d6 | done: `87441c82`, `3b011e5d`, `25715421`, each reproduced exactly |
+| B14.1-05 to B14.1-07 | random-search seeds 0-2 (B11.2-06 to -08) | 5f70f960, 97d056d5, bf9312f5 | done: `f1187f9f`, `6b925450`, `f9ec412b`, each reproduced exactly |
+| B14.1-08 | intervals (CPU, from committed rows) | B14.1-01 to -07 | done: `python scripts/window_intervals.py results/B14.1.jsonl` |
+
+**Environment.** One Colab NVIDIA L4 session, batch size 4, `--offload-base`, `--match-env results/B11.1.jsonl` (python 3.13.16, torch 2.14.1+cu130, transformers 5.24.1, datasets 5.0.1). The VM's default Python was 3.13.18, so the runs used a separate Python 3.13.16 environment rather than relaxing the environment check. All seven rows share calibration hash `3cb83d76…` with their sources; test was not evaluated. The seven rescorings took 23 minutes in all.
+
+**Outcome (rule not met).** Gaps are each pick's perplexity relative to the uniform split's on the 448 held-out windows (negative = better), block-10 95% interval; blocks of 5 and 20 give the same signs.
+
+| Pick | Gap vs uniform | 95% interval |
+|---|---|---|
+| RL seed 0 | -0.14% | [-0.34%, +0.06%] |
+| RL seed 1 | -0.25% | [-0.45%, -0.05%] |
+| RL seed 2 | -0.35% | [-0.57%, -0.13%] |
+| random seed 0 | -0.28% | [-0.49%, -0.07%] |
+| random seed 1 | -0.07% | [-0.26%, +0.12%] |
+| random seed 2 | -0.01% | [-0.20%, +0.18%] |
+
+All six searched picks have lower held-out perplexity than the uniform split, but the RL seed 0 interval includes zero, so under the rule fixed before running RL's 7B gain is not established. Two of three RL seeds and one of three random seeds are below zero with the whole interval. RL against random search (description only): of the nine RL-random pairs, three intervals favour RL entirely (RL seed 1 vs random seed 2; RL seed 2 vs random seeds 1 and 2), none favour random entirely, and six include zero. Three search seeds per method. Unlike TinyLlama (B10.4), where every searched pick was worse than the uniform split on held-out windows, on 7B the searches move in the right direction, by a third of a percent at most.
