@@ -178,9 +178,9 @@ function setModel(key) {
   $('eps').innerHTML = M.episodes.map(e => `<button class="chip" data-k="${esc(e.key)}">${esc(e.label)}</button>`).join('');
   $('ticks').innerHTML = Array.from({length: N}, (_, l) => `<button class="tick" data-l="${l + 1}" aria-label="Layer ${l}">${l}</button>`).join('');
   $('legend').innerHTML = `<span><span class="sw" style="background:var(--agent)"></span>weight channels kept in ${M.half}</span><span><span class="sw" style="background:var(--flap)"></span>activation outliers kept in ${M.half}</span>` +
-    (hasErr() ? '<span><span class="sw" style="background:var(--part)"></span>the layer\'s remaining error (taller is worse)</span>' : '') +
+    (hasErr() ? '<span><span class="sw" style="background:var(--part)"></span>this layer\'s output error with the option picked (square-root scale; taller is worse)</span>' : '') +
     '<span><span class="sw" style="border:1px dashed var(--ink-3)"></span>uniform split\'s weight level</span>';
-  $('g2l').textContent = hasErr() ? 'Error so far, summed over the layers decided' : 'Layers with weight channels protected';
+  $('g2l').textContent = hasErr() ? 'Output error, summed over the layers decided so far' : 'Layers with weight channels protected';
   $('g3l').textContent = hasErr() ? 'Layers given the lowest-score option' : 'Options blocked at this layer';
   $('agreeNote').textContent = hasErr() ? 'score = measured error + a price for the memory used' : 'by the budget left or the spending cap';
   document.querySelectorAll('#models .chip').forEach(b => b.classList.toggle('on', b.dataset.k === key));
