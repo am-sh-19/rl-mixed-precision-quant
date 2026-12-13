@@ -1286,7 +1286,7 @@ def test_window_rescore_reproduces_source_and_keeps_window_losses(tmp_path: Path
     with pytest.raises(ValueError, match="found 0"):
         window_rescore.find_row("nope", tmp_path, committed_only=False)
 
-    monkeypatch.setattr(window_rescore, "fp16_reference", lambda split: None)
+    monkeypatch.setattr(window_rescore, "fp16_reference", lambda split, model_id=None: None)
     ev, res = _fake_torch_ev(11.0)
     monkeypatch.setattr(perplexity, "wikitext2_eval", lambda *a, **k: res)
     out = tmp_path / "B10.4.jsonl"
@@ -1477,13 +1477,17 @@ def test_demo_replay_rebuilds_committed_allocations_and_matches_registry():
     ep = {e["key"]: e for e in tiny["episodes"]}
     assert tiny["price_mismatched_blocks"] <= 2  # the price rule reproduces the exact solver on 20+ of 22
     assert round(ep["uniform"]["test"], 3) == 10.982 and round(ep["exact"]["test"], 3) == 10.998
-    assert [round(100 * x, 2) for x in ep["rl0"]["held_out"]] == [0.31, 0.16, 0.46]
+    # one run per search method, the seed with the best full-validation score (never test)
+    assert list(ep) == ["uniform", "exact", "rl", "rand"]
+    assert ep["rl"]["run_id"] == "df7cd96b" and ep["rand"]["run_id"] == "1462a9f5"
+    assert set(tiny["training"]) == {"rl", "rand"}
     # B13.1: the recovered policy probabilities sit on every TinyLlama RL step and give blocked options zero
-    for k in ("rl0", "rl1", "rl2"):
-        for s in ep[k]["steps"]:
-            assert abs(sum(o["p"] for o in s["options"]) - 1) < 1e-5 and s["options"][s["chosen"]]["p"] > 0
-    q = {e["key"]: e["test"] for e in qwen["episodes"]}
-    assert [round(q[k], 3) for k in ("uniform", "rl0", "rl1", "rl2")] == [9.673, 9.658, 9.65, 9.665]
+    for s in ep["rl"]["steps"]:
+        assert abs(sum(o["p"] for o in s["options"]) - 1) < 1e-5 and s["options"][s["chosen"]]["p"] > 0
+    q = {e["key"]: e for e in qwen["episodes"]}
+    assert list(q) == ["uniform", "rl", "rand"]
+    assert [q[k]["run_id"] for k in ("rl", "rand")] == ["2787c8d6", "5f70f960"]
+    assert [round(q[k]["test"], 3) for k in ("uniform", "rl", "rand")] == [9.673, 9.665, 9.661]
 
 
 def test_b13_policy_replay_reproduces_a_logged_run_exactly_and_records_probabilities():

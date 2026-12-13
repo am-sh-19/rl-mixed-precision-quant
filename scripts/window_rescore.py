@@ -18,7 +18,7 @@ import math
 from dataclasses import asdict
 from pathlib import Path
 
-from rlmpq.config import QuantConfig
+from rlmpq.config import QuantConfig, get_model_spec
 from rlmpq.eval.provenance import (
     assert_env_matches,
     assert_same_tokens,
@@ -80,7 +80,7 @@ def rescore(ev, row: dict, exp_id: str, out: str | Path, match_env: str | Path |
     if src.get("calibration_ids_sha256") != ev.calibration_sha:
         raise SystemExit(f"{row['run_id']}: calibration data differs from the run that scored it")
     res = wikitext2_eval(ev.build(cfg), ev.tok, "val", SEQ_LEN, ev.batch_size, keep_windows=True)
-    ref = fp16_reference("val")
+    ref = fp16_reference("val", model_id=cfg.model.hf_id)
     if ref is not None:
         assert_same_tokens(ref, res, "val")
     if len(res.window_nll) != res.n_windows:
@@ -103,7 +103,12 @@ def rescore(ev, row: dict, exp_id: str, out: str | Path, match_env: str | Path |
     if same_env and not math.isclose(again, row["ppl"], rel_tol=1e-6):
         raise SystemExit(f"{row['run_id']}: {row['split']} ppl {again!r} does not reproduce {row['ppl']!r}")
 
-    cfg.meta |= {"calibration_ids_sha256": ev.calibration_sha, **eval_meta(res, ev.batch_size, ev.env)}
+    spec = getattr(ev, "spec", None)
+    extra = {} if spec is None else {"dtype": spec.dtype, "bos_policy": ev.bos_policy}
+    cfg.meta |= {
+        "calibration_ids_sha256": ev.calibration_sha,
+        **eval_meta(res, ev.batch_size, ev.env, **extra),
+    }
     rec = RunRecord(
         method=row["method"],
         evaluator=ev.name,
@@ -130,11 +135,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--device", default="cuda")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--match-env", default=None, help="step file whose environment this run must match")
+    p.add_argument("--offload-base", action="store_true", help="keep the base model in CPU RAM (7B on an L4)")
     a = p.parse_args(argv)
 
     row = find_row(a.run_id)
     out = a.out or f"results/{a.exp_id.split('-')[0]}.jsonl"
-    ev = get_evaluator("torch", device=a.device, batch_size=a.batch_size)
+    spec = get_model_spec(row["config"]["model"])  # the model the source row was scored on
+    ev = get_evaluator(
+        "torch", device=a.device, batch_size=a.batch_size, model=spec, offload_base=a.offload_base
+    )
     r = rescore(ev, row, a.exp_id, out, match_env=a.match_env)
     print(f"{a.exp_id} {r['method']} seed={r['seed']} val ppl={r['ppl']:.3f} from {a.run_id} -> {out}")
 

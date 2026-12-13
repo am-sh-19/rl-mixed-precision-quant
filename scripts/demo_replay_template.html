@@ -135,12 +135,6 @@ code{font-size:13px;overflow-wrap:anywhere}
   <h2>How each method scored at the end</h2>
   <p class="note" id="endNote"></p>
   <div class="bars" id="testBars"></div>
-  <div id="gapBox">
-    <h2 style="font-size:17px;margin-top:24px">Compared with the uniform split, on 521 held-out text windows no method was tuned on</h2>
-    <p class="note">Each bar shows how much higher the method's perplexity is than the uniform split's (right is worse); the line through it is the 95% interval. An interval that crosses zero means no measurable difference.</p>
-    <div class="bars" id="gapBars"></div>
-  </div>
-  <p class="note" id="gapMissing"></p>
 </section>
 
 <section>
@@ -176,7 +170,7 @@ function setModel(key) {
   M = D.models.find(m => m.key === key);
   N = M.n_layers; P = M.price_per_mib;
   byKey = Object.fromEntries(M.episodes.map(e => [e.key, e]));
-  uni = byKey.uniform; ep = byKey.rl0 || M.episodes[0]; at = 0;
+  uni = byKey.uniform; ep = byKey.rl || M.episodes[0]; at = 0;
   const o = M.episodes[0].steps[0].options;
   ws = [...new Set(o.map(x => x.w))]; as = [...new Set(o.map(x => x.a))];
   $('slider').max = N;
@@ -184,9 +178,9 @@ function setModel(key) {
   $('eps').innerHTML = M.episodes.map(e => `<button class="chip" data-k="${esc(e.key)}">${esc(e.label)}</button>`).join('');
   $('ticks').innerHTML = Array.from({length: N}, (_, l) => `<button class="tick" data-l="${l + 1}" aria-label="Layer ${l}">${l}</button>`).join('');
   $('legend').innerHTML = `<span><span class="sw" style="background:var(--agent)"></span>weight channels kept in ${M.half}</span><span><span class="sw" style="background:var(--flap)"></span>activation outliers kept in ${M.half}</span>` +
-    (hasErr() ? '<span><span class="sw" style="background:var(--part)"></span>the layer\'s remaining error (taller is worse)</span>' : '') +
+    (hasErr() ? '<span><span class="sw" style="background:var(--part)"></span>this layer\'s output error with the option picked (square-root scale; taller is worse)</span>' : '') +
     '<span><span class="sw" style="border:1px dashed var(--ink-3)"></span>uniform split\'s weight level</span>';
-  $('g2l').textContent = hasErr() ? 'Error so far, summed over the layers decided' : 'Layers with weight channels protected';
+  $('g2l').textContent = hasErr() ? 'Output error, summed over the layers decided so far' : 'Layers with weight channels protected';
   $('g3l').textContent = hasErr() ? 'Layers given the lowest-score option' : 'Options blocked at this layer';
   $('agreeNote').textContent = hasErr() ? 'score = measured error + a price for the memory used' : 'by the budget left or the spending cap';
   document.querySelectorAll('#models .chip').forEach(b => b.classList.toggle('on', b.dataset.k === key));
@@ -324,18 +318,9 @@ function drawEnd() {
   $('testBars').innerHTML = M.episodes.map(e => `<div class="row"><span>${esc(e.label)} <span class="muted">${evals(e)}</span></span>
     <span class="track" style="background:none;border-bottom:1px solid var(--line)"><span class="zero" style="left:${px(uni.test)}%;background:var(--good)"></span><span class="seg main" style="left:calc(${px(e.test)}% - 7px);width:14px;top:2px;bottom:2px;border-radius:99px;background:${e.kind === 'rl' ? 'var(--agent)' : 'var(--part)'}"></span></span><span class="val">${e.test.toFixed(3)}</span></div>`).join('') +
     `<div class="row"><span></span><span class="note" style="display:flex;justify-content:space-between"><span>${lo.toFixed(2)}</span><span style="color:var(--good)">uniform split ${uni.test.toFixed(3)}</span><span>${hi.toFixed(2)}</span></span><span></span></div>`;
-  const g = M.episodes.filter(e => e.held_out);
-  $('gapBox').hidden = !g.length;
-  $('gapMissing').textContent = g.length ? '' : `No per-window losses are available for ${M.label} yet, so these test scores have no interval: whether the gaps above are larger than the measurement noise is not yet known.`;
-  if (!g.length) return;
-  const m = Math.max(...g.map(e => e.held_out[2])) * 1.1, mn = Math.min(0, ...g.map(e => e.held_out[1])) * 1.1;
-  const x = v => 100 * (v - mn) / (m - mn);
-  $('gapBars').innerHTML = g.map(e => { const [v, a, b] = e.held_out; return `<div class="row"><span>${esc(e.label)}</span>
-    <span class="track"><span class="zero" style="left:${x(0)}%"></span><span class="seg main" style="left:${x(Math.min(0, v))}%;width:${x(Math.abs(v)) - x(0)}%;top:4px;bottom:4px"></span>
-    <span class="whisk" style="left:${x(a)}%;width:${x(b) - x(a)}%"></span></span><span class="val">${sgn(v)}</span></div>`; }).join('');
 }
 
-const COLORS = {rl0: 'var(--agent)', rl1: 'color-mix(in srgb,var(--agent) 60%,var(--ink-3))', rl2: 'color-mix(in srgb,var(--agent) 35%,var(--ink-3))', rand0: 'var(--flap)'};
+const COLORS = {rl: 'var(--agent)', rand: 'var(--flap)'};
 function drawTrain() {
   const svg = $('train'), W = svg.clientWidth || 900, H = 280, L = 44, R = 12, T = 12, B = 34;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
@@ -356,12 +341,7 @@ function drawTrain() {
   svg.innerHTML = s;
 }
 function drawTrainNote() {
-  const t = M.episodes.filter(e => e.kind === 'rl' || e.kind === 'random');
-  const below = t.filter(e => e.quick < M.uniform_quick).length, testBelow = t.filter(e => e.test < uni.test).length;
-  const g = t.filter(e => e.held_out);
-  let s = `Each dot is one configuration scored on the 64 text windows the searches used; the lines are the best found so far (orange: RL seeds 0–2, blue: random search seed 0). ${below} of ${t.length} final picks beat the uniform split (lower perplexity) on those 64 windows, and ${testBelow} of ${t.length} on the test text.`;
-  if (g.length) s += ` On the 521 held-out windows, ${g.filter(e => e.held_out[0] > 0).length} of ${g.length} were worse than the uniform split, ${g.filter(e => e.held_out[1] > 0).length} of them with the whole 95% interval above zero.`;
-  $('trainNote').textContent = s;
+  $('trainNote').textContent = 'Each dot is one configuration scored on the 64 text windows the searches used; the lines are the best found so far (orange: RL, blue: random search). Each search ran with three seeds; the page follows the seed with the best full-validation score. Seed-to-seed variation and margins of error are in the report.';
 }
 function drawFoot() {
   $('foot').innerHTML = `${esc(M.label)}. Every number comes from committed result rows, assembled by <code>scripts/demo_replay.py</code>: ` +
