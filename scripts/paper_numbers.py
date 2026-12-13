@@ -226,6 +226,9 @@ NUMBERS: dict[str, tuple[str, tuple[str, ...], int]] = {
     "UniFillTestPpl": ("ppl", (UNI_FILL_TEST,), 2),
     "UniFillMiB": ("mib", (UNI_FILL_TEST,), 1),
     "UniFillEvals": ("n", (UNI_FILL_TEST,), 0),
+    "UniFillVsJointPct": ("lower", ("46cde15f", UNI_FILL_VAL), 1),
+    "ProxyAtUni": ("atuni", (UNI_FILL_VAL, PROXY_VAL), 0),
+    "RlThreeAtUniMax": ("atuni", (UNI_FILL_VAL,) + RL3_VAL, 0),
     "UniFillWPct": ("wfrac", (UNI_FILL_TEST,), 2),
     "UniFillAPct": ("afrac", (UNI_FILL_TEST,), 2),
     "RlFzTestMin": ("min", RL_FZ_TEST, 2),
@@ -422,6 +425,10 @@ def value(kind: str, run_ids: tuple[str, ...], rows: dict[str, dict]) -> float:
         return 100 * (max(p) - min(p)) / min(p)
     if kind == "mibdiff":
         return (r[1]["exception_bytes"] - r[0]["exception_bytes"]) / MIB
+    if kind == "atuni":  # most blocks, over rows 1.., that keep row 0's uniform (w, a)
+        pair = lambda a: (a["weight_frac"], a["act_frac"])  # noqa: E731
+        uni = pair(r[0]["config"]["allocs"][0])
+        return max(sum(pair(a) == uni for a in x["config"]["allocs"]) for x in r[1:])
     if kind == "relpct":
         return 100 * abs(r[1]["ppl"] - r[0]["ppl"]) / r[0]["ppl"]
     if kind in ("latefloor_min", "latefloor_max", "earlyw", "earlyw_min", "earlyw_max"):
