@@ -367,14 +367,14 @@ No RL and no search over perplexity. For each of RL v3's nine per-block choices,
 
 **Environment.** One Colab NVIDIA L4 session, batch size 4, `--offload-base`, `--match-env results/B11.1.jsonl` (python 3.13.16, torch 2.14.1+cu130, transformers 5.24.1, datasets 5.0.1). The VM's default Python was 3.13.18, so the runs used a separate Python 3.13.16 environment rather than relaxing the environment check. All seven rows share calibration hash `3cb83d76…` with their sources; test was not evaluated. The seven rescorings took 23 minutes in all.
 
-**Outcome (rule not met).** Gaps are each pick's perplexity relative to the uniform split's on the 448 held-out windows (negative = better), block-10 95% interval; blocks of 5 and 20 give the same signs.
+**Outcome (rule not met).** Gaps are each pick's perplexity relative to the uniform split's on the 448 held-out windows (negative = better), block-10 95% interval; blocks of 5 and 20 give the same signs. Intervals are bootstrapped on pick minus uniform (`paper_numbers.held_out_gap`, as in the report); `window_intervals.py` bootstraps uniform minus pick, so its printed bounds can differ from these by 0.01 in the last digit.
 
 | Pick | Gap vs uniform | 95% interval |
 |---|---|---|
 | RL seed 0 | -0.14% | [-0.34%, +0.06%] |
 | RL seed 1 | -0.25% | [-0.45%, -0.05%] |
-| RL seed 2 | -0.35% | [-0.57%, -0.13%] |
-| random seed 0 | -0.28% | [-0.49%, -0.07%] |
+| RL seed 2 | -0.35% | [-0.56%, -0.13%] |
+| random seed 0 | -0.28% | [-0.48%, -0.07%] |
 | random seed 1 | -0.07% | [-0.26%, +0.12%] |
 | random seed 2 | -0.01% | [-0.20%, +0.18%] |
 
