@@ -324,3 +324,26 @@ No RL and no search over perplexity. For each of RL v3's nine per-block choices,
 **B12.4 outcome: the uniform split wins under the registered rule.** The proxy allocation (B12.4-01 `7f706046`, validation 11.174) scores 10.998 on test (B12.4-03 `e0c158e6`), at or above U = 10.982 (B9.3-03). On the 521 held-out validation windows it is +0.09% against the uniform split, 95% interval [−0.08%, +0.26%] (B12.4-02 `f662c7a4` against B10.4-01, `window_intervals.paired_gap`, blocks of 10): within noise. For comparison, the three RL v3 test scores are 11.006 to 11.037 and the random-search ones 10.996 to 11.015 (B10.3), after 21 + 300 perplexity evaluations each; the proxy allocation used 9 calibration passes and 1 perplexity evaluation. The B12.4-02 rescoring reproduced the B12.4-01 validation score exactly.
 
 **Reading.** The separable proxy ranks near-optimal configurations better than the 64-window quick subset (B12.3), and optimising it exactly matches what 300-evaluation searches found at a fraction of the cost, but it does not beat the uniform split on test. In this grid at a 5% budget, no method tried (RL v2, RL v3, random search, the exact proxy allocation) has beaten spending the budget evenly.
+
+## B13: why the RL policy picked what it picked (no new perplexity)
+
+### B13.1: recover the RL v3 policy's choice probabilities by replaying its training from its log
+
+**Why.** The step-by-step replay (`scripts/demo_replay.py`) shows each layer's options, their cost and measured error, but not why the RL policy chose: no policy checkpoint was committed.
+
+**How.** `scripts/b13_policy_replay.py` retrains each committed RL v3 run (B10.1-01 to B10.1-03) with its own seed and settings on a Colab T4 (same environment as B10.1, `--match-env`-equivalent library versions), answering every evaluation from the run's committed trial log (and the anchor's reference score from B9.3-02), so no model is loaded and no perplexity is computed; validation and test are not touched. The replay counts as exact only if the policy proposes all logged configurations in the logged order; it stops at the first difference and records how far it matched. For exact replays it records the policy's probability for each of the 9 options at every layer of the first episode and of the episode that produced the run's pick. A CPU replay of B10.1-01 diverges at episode 0 (the original ran PPO on the GPU, whose random numbers differ), so CPU results are not used. `tests/test_block_b.py` checks on the stub evaluator that recording does not change the training path.
+
+**Rule.** Only exact replays are used in the demo, labelled with their run_ids. If none is exact, the demo keeps showing no policy probabilities and that is recorded here.
+
+| Run | Source | Status |
+|---|---|---|
+| B13.1-01 | B10.1-01 (RL v3, seed 0, `84d445b5`) | not exact: matched episode 0, diverged at episode 1 |
+| B13.1-02 | B10.1-02 (RL v3, seed 1, `49c7fb35`) | not exact: matched episode 0, diverged at episode 1 |
+| B13.1-03 | B10.1-03 (RL v3, seed 2, `df7cd96b`) | not exact: matched episode 0, diverged at episode 1 |
+| B13.1-04 | B10.1-01, with the evaluation's random draws (below) | exact: 359 of 359 episodes in the logged order; pick episode 150 |
+| B13.1-05 | B10.1-02, with the evaluation's random draws | exact: 301 of 301 episodes in the logged order; pick episode 299 |
+| B13.1-06 | B10.1-03, with the evaluation's random draws | exact: 301 of 301 episodes in the logged order; pick episode 208 |
+
+**B13.1-01 to -03 (T4, 2026-12-11, `results/B13.1.jsonl`).** Episode 0 matched for all three seeds, so PPO's initial weights and first samples reproduce on the T4, but every run diverged at episode 1, before any policy update. Cause: in the original runs, each configuration scored for the first time went through `stored_exception_bytes`, which draws a random fp16 probe (512 tokens) for each of the 154 quantized linears on the GPU's default random stream, the stream PPO samples actions from. B13.1-04 to -06 make the same draws, in module order, after each first-seen configuration (repeats came from the evaluation cache and drew nothing); the reference score of the anchor is taken before PPO seeds the generator, so it needs none.
+
+**B13.1-04 to -06 outcome: exact.** With the evaluation's random draws replayed, all three RL v3 runs reproduce every logged episode in order on a T4 (`results/B13.1.jsonl`, same torch build as B10.1), so the recorded probabilities are those of the policies that produced the committed picks. Each of B13.1-04 to -06 ran three times in one session (two commands that timed out on the client kept running on the VM); the three copies were identical to the last digit, and one of each is committed.

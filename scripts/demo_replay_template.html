@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLQ allocation replay</title>
+<meta name="claude:search" content="A step-by-step replay of how several methods split one FP16 memory budget across the layers of a 4-bit TinyLlama 1.1B and Qwen2.5-7B. Play or step through the layers to see each option's cost, measured error and score, which choice was made, and how each method scored at the end. Styled like a run replay page with a player, gauges, a layer map and a list of options per step.">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fcfcfb,#161615);--panel:light-dark(#fff,#1f1f1e);--ink:light-dark(#0b0b0b,#f0efec);
+--ink-2:light-dark(#52514e,#c3c2b7);--ink-3:light-dark(#8a8983,#8f8e86);--line:light-dark(#e4e3df,#34332f);
+--agent:light-dark(#eb6834,#d95926);--flap:light-dark(#2a78d6,#3987e5);--part:light-dark(#55636f,#a9b6c2);
+--gone:light-dark(#e6e5e1,#2c2c2a);--good:light-dark(#1a8a5c,#3cbf86);--warn:light-dark(#b25a00,#e39a4b);--r:12px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 ui-sans-serif,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-x:clip}
+main{max-width:1040px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:clamp(28px,4vw,38px);line-height:1.1;margin:8px 0 10px;letter-spacing:-.01em}
+h2{font-size:20px;margin:36px 0 12px}
+p{margin:0 0 10px}
+.sub{font-size:19px;font-weight:600;color:var(--ink-2);margin:0 0 12px}
+.lede{font-size:17px;color:var(--ink-2);max-width:760px}
+.muted{color:var(--ink-3)}.note{color:var(--ink-2);font-size:14px}.warn{color:var(--warn)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--agent);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 6px}
+.chip{min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:15px}
+.chip:hover{border-color:var(--agent)}.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.player{display:flex;align-items:center;gap:12px;margin:12px 0 8px;position:sticky;top:0;background:var(--bg);padding:10px 0;z-index:2;flex-wrap:wrap}
+.primary,.secondary{min-height:44px;border-radius:999px;padding:10px 18px;font-weight:600;cursor:pointer;border:1px solid transparent}
+.primary{background:var(--agent);color:#fff;min-width:96px}
+.secondary{background:transparent;border-color:var(--line);min-width:44px}
+.secondary:disabled{opacity:.4;cursor:default}
+.player input{flex:1 1 160px;accent-color:var(--agent);min-height:44px}
+.where{min-width:130px;font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.timeline{display:flex;gap:3px;flex-wrap:wrap;margin-bottom:14px}
+.tick{width:22px;height:22px;border-radius:5px;border:0;padding:0;cursor:pointer;background:var(--gone);font-size:10px;color:var(--ink-3)}
+.tick.done{background:color-mix(in srgb,var(--agent) 55%,transparent);color:#fff}
+.tick.on{outline:2px solid var(--ink);outline-offset:1px}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+.gauges{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:14px}
+.g-label{font-size:13px;color:var(--ink-3)}
+.g-value{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+.g-note{font-size:13px;color:var(--ink-2)}
+.bar{height:8px;background:var(--gone);border-radius:99px;margin:6px 0;overflow:hidden}
+.fill{height:100%;background:var(--agent);border-radius:99px;transition:width .4s ease}
+.map svg{width:100%;height:auto;display:block}
+.map text{fill:var(--ink-3);font-size:10px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink-2);margin-top:10px;align-items:center}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px}
+.story h2{margin-top:28px}
+.ideas{padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;margin:0}
+.ideas li{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.ideas li.chosen{border-color:var(--agent);box-shadow:0 0 0 1px var(--agent)}
+.ideas li.blocked{opacity:.55}
+.idea-what{font-weight:600}
+.pbar{height:6px;background:var(--gone);border-radius:99px;margin-top:6px;overflow:hidden}.pbar span{display:block;height:100%;background:var(--agent)}
+.idea-num{font-size:14px;color:var(--ink-2);margin-top:3px;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;margin-right:6px;background:var(--gone);color:var(--ink-2)}
+.badge.kept{background:var(--agent);color:#fff}
+.badge.best{background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--good)}
+.verdict{margin:0 0 12px;font-size:15px;color:var(--ink-2)}
+details summary{cursor:pointer;font-size:14px;color:var(--ink-2);margin-top:12px}
+.state{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 16px;margin:10px 0 0;font-size:14px}
+.state dt{color:var(--ink-3)}.state dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.grid{border-collapse:separate;border-spacing:3px;font-size:13px}
+.grid th{font-weight:400;color:var(--ink-3);text-align:left;white-space:nowrap;padding-right:8px}
+.grid td{width:26px;height:26px;border-radius:5px;cursor:pointer;text-align:center;color:#fff;font-size:11px;font-weight:600}
+.grid tr.on th{color:var(--ink);font-weight:600}
+.grid td.on{outline:2px solid var(--ink);outline-offset:1px}
+.bars{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr) 70px;gap:10px;align-items:center;font-size:14px}
+.track{height:18px;background:var(--gone);border-radius:4px;position:relative}
+.seg{position:absolute;top:0;bottom:0;border-radius:4px}
+.val{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.row.on .seg.main{background:var(--agent)}
+.seg.main{background:var(--part)}
+.whisk{position:absolute;top:8px;height:2px;background:var(--ink-2)}
+.zero{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--ink-3)}
+.chart{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.chart svg{width:100%;display:block}
+.chart text{fill:var(--ink-3);font-size:11px}
+footer{margin-top:40px;font-size:13px;color:var(--ink-3)}
+code{font-size:13px;overflow-wrap:anywhere}
+@media(max-width:600px){.row{grid-template-columns:minmax(0,110px) minmax(0,1fr) 60px}.player{gap:8px}}
+@media(prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>RLQ: RL-Guided Mixed-Precision Quantization</h1>
+<p class="sub">4-bit weights and activations, plus a fixed FP16 budget split across decoder layers</p>
+<p class="lede">Every method gives each decoder layer one of the same 9 options: a share of weight channels and a share of activation outliers kept in FP16 (BF16 for Qwen2.5-7B), while the total stays within the budget. Step through the layers to see each one's options, their cost, and the choice made.</p>
+
+<div class="chips" id="models" role="group" aria-label="Model"></div>
+<p class="note" id="setup"></p>
+<div class="chips" id="eps" role="group" aria-label="Method"></div>
+
+<section class="player" aria-label="Replay controls">
+  <button class="primary" id="play">Play</button>
+  <button class="secondary" id="prev" aria-label="Previous layer">◀</button>
+  <button class="secondary" id="next" aria-label="Next layer">▶</button>
+  <input type="range" id="slider" min="0" max="22" value="0" aria-label="Layer">
+  <span class="where" id="where"></span>
+</section>
+<div class="timeline" id="ticks" aria-label="Layers"></div>
+
+<section class="stage">
+  <div class="gauges">
+    <div><div class="g-label">Budget spent</div><div class="g-value" id="spent"></div>
+      <div class="bar"><div class="fill" id="spentBar"></div></div><div class="g-note" id="spentNote"></div></div>
+    <div><div class="g-label" id="g2l"></div><div class="g-value" id="err"></div><div class="g-note" id="errNote"></div></div>
+    <div><div class="g-label" id="g3l"></div><div class="g-value" id="agree"></div><div class="g-note" id="agreeNote"></div></div>
+    <div id="g4"><div class="g-label">Layers where the policy took its most likely option</div><div class="g-value" id="top"></div><div class="g-note">it samples, so it sometimes takes a less likely one</div></div>
+  </div>
+  <figure class="map" style="margin:0"><svg id="map" role="img" aria-label="Each layer and what it was given"></svg></figure>
+  <div class="legend" id="legend"></div>
+</section>
+
+<section class="story">
+  <h2 id="stepTitle"></h2>
+  <p class="verdict" id="stepNote"></p>
+  <ol class="ideas" id="ideas"></ol>
+  <details id="sawBox"><summary>What the policy saw at this layer</summary><dl class="state" id="saw"></dl></details>
+</section>
+
+<section>
+  <h2>Every layer's choice, every method</h2>
+  <p class="note">Each cell is one layer. The number is the weight option (0 = none, 1 = middle, 2 = most); the shade is the activation option (lighter means fewer activation outliers kept). Select a cell to jump there.</p>
+  <div class="scroll"><table class="grid" id="grid"></table></div>
+</section>
+
+<section>
+  <h2>How each method scored at the end</h2>
+  <p class="note" id="endNote"></p>
+  <div class="bars" id="testBars"></div>
+  <div id="gapBox">
+    <h2 style="font-size:17px;margin-top:24px">Compared with the uniform split, on 521 held-out text windows no method was tuned on</h2>
+    <p class="note">Each bar shows how much higher the method's perplexity is than the uniform split's (right is worse); the line through it is the 95% interval. An interval that crosses zero means no measurable difference.</p>
+    <div class="bars" id="gapBars"></div>
+  </div>
+  <p class="note" id="gapMissing"></p>
+</section>
+
+<section>
+  <h2>The search, evaluation by evaluation</h2>
+  <p class="note" id="trainNote"></p>
+  <div class="chart"><svg id="train" role="img" aria-label="Score on the 64 search windows for every configuration tried"></svg></div>
+</section>
+
+<footer id="foot"></footer>
+</main>
+<script>const D=/*DATA*/null;</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pc = (x, d = 2) => { const s = (x * 100).toFixed(d); return (s.includes('.') ? s.replace(/\.?0+$/, '') : s) + '%'; };
+const sgn = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d) + '%';
+const choice = o => `${pc(o.w)} weights + ${pc(o.a)} activations`;
+let M, N, P, uni, byKey, ep, at = 0, timer = null, ws, as;
+const hasErr = () => P != null;
+const hasP = () => ep.steps[0].options[0].p !== undefined;
+const score = o => o.err + P * o.mib;
+const best = s => {
+  if (!hasErr()) return -1;
+  let b = -1;
+  s.options.forEach((o, i) => { if (!o.blocked && (b < 0 || score(o) < score(s.options[b]))) b = i; });
+  return b;
+};
+const picked = (e, l) => e.steps[l].options[e.steps[l].chosen];
+const WITH = (s, w, a) => s.options.findIndex(o => o.w === w && o.a === a);
+
+function setModel(key) {
+  M = D.models.find(m => m.key === key);
+  N = M.n_layers; P = M.price_per_mib;
+  byKey = Object.fromEntries(M.episodes.map(e => [e.key, e]));
+  uni = byKey.uniform; ep = byKey.rl0 || M.episodes[0]; at = 0;
+  const o = M.episodes[0].steps[0].options;
+  ws = [...new Set(o.map(x => x.w))]; as = [...new Set(o.map(x => x.a))];
+  $('slider').max = N;
+  $('setup').textContent = `${M.label}: ${N} decoder layers, budget ${pc(M.budget_frac, 1)} of the 4-bit weight memory (${M.budget_mib.toFixed(2)} MiB). Options per layer: ${ws.map(w => pc(w)).join(', ')} of weight channels × ${as.map(a => pc(a)).join(', ')} of activations.`;
+  $('eps').innerHTML = M.episodes.map(e => `<button class="chip" data-k="${esc(e.key)}">${esc(e.label)}</button>`).join('');
+  $('ticks').innerHTML = Array.from({length: N}, (_, l) => `<button class="tick" data-l="${l + 1}" aria-label="Layer ${l}">${l}</button>`).join('');
+  $('legend').innerHTML = `<span><span class="sw" style="background:var(--agent)"></span>weight channels kept in ${M.half}</span><span><span class="sw" style="background:var(--flap)"></span>activation outliers kept in ${M.half}</span>` +
+    (hasErr() ? '<span><span class="sw" style="background:var(--part)"></span>the layer\'s remaining error (taller is worse)</span>' : '') +
+    '<span><span class="sw" style="border:1px dashed var(--ink-3)"></span>uniform split\'s weight level</span>';
+  $('g2l').textContent = hasErr() ? 'Error so far, summed over the layers decided' : 'Layers with weight channels protected';
+  $('g3l').textContent = hasErr() ? 'Layers given the lowest-score option' : 'Options blocked at this layer';
+  $('agreeNote').textContent = hasErr() ? 'score = measured error + a price for the memory used' : 'by the budget left or the spending cap';
+  document.querySelectorAll('#models .chip').forEach(b => b.classList.toggle('on', b.dataset.k === key));
+  drawEnd(); drawTrainNote(); drawFoot(); stop(); draw();
+}
+$('models').innerHTML = D.models.map(m => `<button class="chip" data-k="${esc(m.key)}">${esc(m.label)}</button>`).join('');
+$('models').addEventListener('click', ev => { const b = ev.target.closest('.chip'); if (b) setModel(b.dataset.k); });
+$('eps').addEventListener('click', ev => { const b = ev.target.closest('.chip'); if (!b) return; ep = byKey[b.dataset.k]; draw(); drawTrain(); });
+$('ticks').addEventListener('click', ev => { const b = ev.target.closest('.tick'); if (b) go(+b.dataset.l); });
+
+function go(k) { stop(); at = Math.max(0, Math.min(N, k)); draw(); }
+function stop() { clearInterval(timer); timer = null; $('play').textContent = at >= N ? 'Replay' : 'Play'; }
+$('play').onclick = () => {
+  if (timer) return stop();
+  if (at >= N) at = 0;
+  $('play').textContent = 'Pause';
+  draw();
+  timer = setInterval(() => { at++; draw(); if (at >= N) stop(); }, 1500);
+};
+$('prev').onclick = () => go(at - 1);
+$('next').onclick = () => go(at + 1);
+$('slider').oninput = e => go(+e.target.value);
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') go(at + 1);
+  if (e.key === 'ArrowLeft') go(at - 1);
+});
+
+function drawMap() {
+  const svg = $('map'), W = svg.clientWidth || 900, cw = W / N, H = hasErr() ? 190 : 120, top = 14;
+  const wmax = Math.max(...ws), amax = Math.max(...as);
+  const eMax = hasErr() ? Math.sqrt(Math.max(...M.episodes.flatMap(e => e.steps.map(s => s.options[s.chosen].err)))) : 1;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  let s = '';
+  for (let l = 0; l < N; l++) {
+    const x = l * cw + 2, w = Math.max(cw - 4, 2), done = l < at, cur = l === at - 1, o = picked(ep, l), u = picked(uni, l);
+    s += `<rect x="${x}" y="${top}" width="${w}" height="40" rx="3" fill="none" stroke="var(--line)"/><rect x="${x}" y="${top + 46}" width="${w}" height="40" rx="3" fill="none" stroke="var(--line)"/>`;
+    if (done) {
+      s += `<rect x="${x}" y="${top + 40 - 40 * o.w / wmax}" width="${w}" height="${40 * o.w / wmax}" rx="3" fill="var(--agent)"/>`;
+      s += `<rect x="${x}" y="${top + 86 - 40 * o.a / amax}" width="${w}" height="${40 * o.a / amax}" rx="3" fill="var(--flap)"/>`;
+      if (hasErr()) s += `<rect x="${x + w * .2}" y="${top + 92}" width="${w * .6}" height="${60 * Math.sqrt(o.err) / eMax}" rx="2" fill="var(--part)"/>`;
+    }
+    if (ep !== uni) { const uy = top + 40 - 40 * u.w / wmax; s += `<line x1="${x}" x2="${x + w}" y1="${uy}" y2="${uy}" stroke="var(--ink)" stroke-dasharray="3 2" opacity=".5"/>`; }
+    if (cur) s += `<rect x="${x - 1.5}" y="${top - 2}" width="${w + 3}" height="${H - top - 14}" rx="5" fill="none" stroke="var(--ink)" stroke-width="1.5"/>`;
+    if (N <= 22 || l % 2 === 0) s += `<text x="${x + w / 2}" y="${H - 2}" text-anchor="middle">${l}</text>`;
+  }
+  svg.innerHTML = s;
+}
+const ro = new ResizeObserver(() => { if (M) { drawMap(); drawTrain(); } });
+ro.observe($('map'));
+
+function draw() {
+  document.querySelectorAll('#eps .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ep.key));
+  document.querySelectorAll('.tick').forEach((b, l) => { b.classList.toggle('done', l < at); b.classList.toggle('on', l === at - 1); });
+  $('slider').value = at;
+  $('where').textContent = at === 0 ? 'Before layer 0' : `Layer ${at - 1} (${at} of ${N})`;
+  $('prev').disabled = at <= 0; $('next').disabled = at >= N;
+  let mib = 0, err = 0, uerr = 0, agree = 0, wl = 0;
+  for (let l = 0; l < at; l++) {
+    const o = picked(ep, l); mib += o.mib; if (o.w > 0) wl++;
+    if (hasErr()) { err += o.err; uerr += picked(uni, l).err; if (ep.steps[l].chosen === best(ep.steps[l])) agree++; }
+  }
+  $('spent').textContent = `${mib.toFixed(2)} MiB`;
+  $('spentBar').style.width = `${100 * mib / M.budget_mib}%`;
+  $('spentNote').textContent = `of ${M.budget_mib.toFixed(2)} MiB`;
+  if (hasErr()) {
+    $('err').textContent = at ? err.toFixed(4) : '—';
+    $('errNote').textContent = !at ? 'per-layer output error, measured on calibration text'
+      : ep === uni ? 'the uniform split itself' : `uniform split on the same layers: ${uerr.toFixed(4)} (${sgn(err / uerr - 1, 0)})`;
+    $('agree').textContent = at ? `${agree} of ${at}` : '—';
+  } else {
+    $('err').textContent = at ? `${wl} of ${at}` : '—';
+    $('errNote').textContent = 'per-layer error not measured for this model';
+    $('agree').textContent = at ? `${ep.steps[at - 1].options.filter(o => o.blocked).length} of 9` : '—';
+  }
+  $('g4').hidden = !hasP();
+  if (hasP()) { let n = 0; for (let l = 0; l < at; l++) { const s = ep.steps[l], ps = s.options.map(o => o.p); if (ps[s.chosen] === Math.max(...ps)) n++; } $('top').textContent = at ? `${n} of ${at}` : '—'; }
+  drawMap(); drawStory(); drawGrid();
+}
+
+const how = {
+  uniform: e => `gives every layer the same option, picked by trying ${e.evals} uniform splits.`,
+  exact: () => 'picks, for every layer, the option with the lowest score: measured error plus a price for the memory it uses. The price is set so the total just fits the budget.',
+  rl: e => `is a trained policy (PPO) that sees 7 numbers about each layer (listed under "What the policy saw" once you step in) and samples one option per layer; it learned from ${e.evals} full-model perplexity evaluations. ` + (e.policy_exp_id ? `Its probability for each option is reconstructed by rerunning its training with the same random draws (${e.policy_exp_id}); this pick came from episode ${e.pick_episode + 1}.` : 'Its probabilities were not recovered for this model.'),
+  random: e => `picks allowed options at random and keeps the best of ${e.evals} tries.`,
+};
+function drawStory() {
+  if (at === 0) {
+    $('stepTitle').textContent = ep.label;
+    $('stepNote').textContent = `This method ${how[ep.kind](ep)} Press Play or step through the layers.`;
+    $('ideas').innerHTML = ''; $('sawBox').hidden = true; return;
+  }
+  const l = at - 1, s = ep.steps[l], b = best(s), o = s.options[s.chosen];
+  $('stepTitle').textContent = `Layer ${l}: ${choice(o)}`;
+  const pol = hasP() ? s.options.map(x => x.p) : null, top = pol ? pol.indexOf(Math.max(...pol)) : -1;
+  const notes = [];
+  if (pol) notes.push(s.chosen === top ? `The policy's most likely option (${pc(o.p, 0)}); before training it gave this option ${pc(o.p0, 0)}.`
+    : `The policy gave this option ${pc(o.p, 0)} and sampled it; its most likely option was ${choice(s.options[top])} at ${pc(s.options[top].p, 0)}.`);
+  if (hasErr()) notes.push(s.chosen === b ? 'This was also the lowest-score option (measured error plus a price for memory).'
+    : `The lowest-score option (measured error plus a price for memory) was ${choice(s.options[b])}; this pick scores ${sgn(score(o) / score(s.options[b]) - 1, 0)} higher.`);
+  else notes.push(`Per-layer error was not measured for ${M.label}, so each option shows only its memory cost and whether it was allowed.`);
+  $('stepNote').textContent = notes.join(' ');
+  $('ideas').innerHTML = s.options.map((x, i) => `<li class="${i === s.chosen ? 'chosen' : ''} ${x.blocked ? 'blocked' : ''}">
+    <div class="idea-what">${i === s.chosen ? '<span class="badge kept">picked</span>' : ''}${i === top ? '<span class="badge">policy\'s top</span>' : ''}${i === b ? '<span class="badge best">lowest score</span>' : ''}${esc(choice(x))}</div>
+    ${pol ? `<div class="idea-num">policy ${x.p > 0 && x.p < 0.0005 ? '<0.1%' : pc(x.p, 1)} · before training ${pc(x.p0, 1)}</div><div class="pbar"><span style="width:${100 * x.p}%"></span></div>` : ''}
+    <div class="idea-num">${x.mib.toFixed(3)} MiB${hasErr() ? ` · error ${x.err.toFixed(4)}${x.w > 0 ? ` (${sgn(x.err / s.options[WITH(s, 0, x.a)].err - 1, 0)} vs. no weight channels kept)` : ''}` : ''}</div>
+    <div class="idea-num">${x.blocked ? `<span class="warn">Not allowed: ${esc(x.blocked)}</span>` : hasErr() ? `score ${score(x).toFixed(4)}` : 'allowed'}</div></li>`).join('');
+  const show = ep.kind === 'rl';
+  $('sawBox').hidden = !show;
+  if (show) {
+    const v = s.state, names = ['Position in the model (0 = first layer, 1 = last)', 'Spending pace (1 = spending evenly across layers)',
+      'Weight sensitivity of this layer (log scale)', 'Activation outliers in this layer (log scale)',
+      'Previous layer\'s weight share (of the largest option)', 'Previous layer\'s activation share (of the largest option)',
+      'Budget left (share of the total)'];
+    $('saw').innerHTML = names.map((n, i) => `<div><dt>${n}</dt><dd>${v[i].toFixed(3)}</dd></div>`).join('') +
+      `<div><dt>Most this layer may spend (spending cap ${M.pace_cap}× an even share)</dt><dd>${Math.min(s.avail_mib, s.pace_mib).toFixed(3)} MiB</dd></div>`;
+  }
+}
+
+function drawGrid() {
+  const shade = a => [45, 70, 100][as.indexOf(a)];
+  $('grid').innerHTML = '<tr><th></th>' + Array.from({length: N}, (_, l) => `<th style="text-align:center">${l}</th>`).join('') + '</tr>' +
+    M.episodes.map(e => `<tr class="${e === ep ? 'on' : ''}"><th>${esc(e.label)}</th>` + e.steps.map((s, l) => {
+      const o = s.options[s.chosen];
+      return `<td data-k="${esc(e.key)}" data-l="${l + 1}" class="${e === ep && l === at - 1 ? 'on' : ''}" title="${esc(choice(o))}" style="background:color-mix(in srgb,var(--agent) ${shade(o.a)}%,var(--gone))">${ws.indexOf(o.w)}</td>`;
+    }).join('') + '</tr>').join('');
+}
+$('grid').addEventListener('click', ev => { const c = ev.target.closest('td'); if (!c) return; ep = byKey[c.dataset.k]; go(+c.dataset.l); drawTrain(); });
+
+function drawEnd() {
+  const ps = M.episodes.map(e => e.test), lo = Math.min(...ps) - 0.01, hi = Math.max(...ps) + 0.01;
+  $('endNote').textContent = `Perplexity on the WikiText-2 test text (lower is better), scored once per method. For scale: unquantized ${M.half} scores ${M.fp16_test.ppl.toFixed(3)}, and 4-bit with no ${M.half} budget scores ${M.w4a4_test.ppl.toLocaleString('en-US', {maximumFractionDigits: 1})}.`;
+  const evals = e => e.kind === 'exact' ? '1 eval' : e.kind === 'uniform' ? `${e.evals} evals` : `${M.uniform_evals} + ${e.evals} evals`;
+  const px = v => 100 * (v - lo) / (hi - lo);
+  $('testBars').innerHTML = M.episodes.map(e => `<div class="row"><span>${esc(e.label)} <span class="muted">${evals(e)}</span></span>
+    <span class="track" style="background:none;border-bottom:1px solid var(--line)"><span class="zero" style="left:${px(uni.test)}%;background:var(--good)"></span><span class="seg main" style="left:calc(${px(e.test)}% - 7px);width:14px;top:2px;bottom:2px;border-radius:99px;background:${e.kind === 'rl' ? 'var(--agent)' : 'var(--part)'}"></span></span><span class="val">${e.test.toFixed(3)}</span></div>`).join('') +
+    `<div class="row"><span></span><span class="note" style="display:flex;justify-content:space-between"><span>${lo.toFixed(2)}</span><span style="color:var(--good)">uniform split ${uni.test.toFixed(3)}</span><span>${hi.toFixed(2)}</span></span><span></span></div>`;
+  const g = M.episodes.filter(e => e.held_out);
+  $('gapBox').hidden = !g.length;
+  $('gapMissing').textContent = g.length ? '' : `No per-window losses are available for ${M.label} yet, so these test scores have no interval: whether the gaps above are larger than the measurement noise is not yet known.`;
+  if (!g.length) return;
+  const m = Math.max(...g.map(e => e.held_out[2])) * 1.1, mn = Math.min(0, ...g.map(e => e.held_out[1])) * 1.1;
+  const x = v => 100 * (v - mn) / (m - mn);
+  $('gapBars').innerHTML = g.map(e => { const [v, a, b] = e.held_out; return `<div class="row"><span>${esc(e.label)}</span>
+    <span class="track"><span class="zero" style="left:${x(0)}%"></span><span class="seg main" style="left:${x(Math.min(0, v))}%;width:${x(Math.abs(v)) - x(0)}%;top:4px;bottom:4px"></span>
+    <span class="whisk" style="left:${x(a)}%;width:${x(b) - x(a)}%"></span></span><span class="val">${sgn(v)}</span></div>`; }).join('');
+}
+
+const COLORS = {rl0: 'var(--agent)', rl1: 'color-mix(in srgb,var(--agent) 60%,var(--ink-3))', rl2: 'color-mix(in srgb,var(--agent) 35%,var(--ink-3))', rand0: 'var(--flap)'};
+function drawTrain() {
+  const svg = $('train'), W = svg.clientWidth || 900, H = 280, L = 44, R = 12, T = 12, B = 34;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
+  const all = Object.values(M.training).flat(), n = Math.max(...Object.values(M.training).map(v => v.length));
+  const y0 = Math.min(...all) - 0.01, y1 = M.uniform_quick + 0.12;
+  const X = i => L + (W - L - R) * i / (n - 1), Y = v => T + (H - T - B) * (Math.min(v, y1) - y0) / (y1 - y0);
+  let s = '';
+  for (let v = Math.ceil(y0 * 20) / 20; v <= y1; v += 0.05) s += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(2)}</text>`;
+  for (let i = 0; i <= n; i += 50) s += `<text x="${X(i)}" y="${H - 14}" text-anchor="middle">${i}</text>`;
+  s += `<text x="${(W + L) / 2}" y="${H - 1}" text-anchor="middle">evaluations, in order</text><text x="4" y="${T + 4}" transform="rotate(90 4 ${T + 4})">perplexity on 64 windows (better at top)</text>`;
+  for (const [k, v] of Object.entries(M.training)) {
+    let run = Infinity, d = '';
+    v.forEach((p, i) => { s += `<circle cx="${X(i)}" cy="${Y(p)}" r="1.6" fill="${COLORS[k]}" opacity=".25"/>`; run = Math.min(run, p); d += `${i ? 'L' : 'M'}${X(i)},${Y(run)}`; });
+    s += `<path d="${d}" fill="none" stroke="${COLORS[k]}" stroke-width="${k === ep.key ? 3 : 1.8}"/>`;
+  }
+  s += `<line x1="${L}" x2="${W - R}" y1="${Y(M.uniform_quick)}" y2="${Y(M.uniform_quick)}" stroke="var(--good)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  s += `<text x="${W - R}" y="${Y(M.uniform_quick) - 6}" text-anchor="end" style="fill:var(--good);font-weight:600">uniform split ${M.uniform_quick.toFixed(3)}</text>`;
+  svg.innerHTML = s;
+}
+function drawTrainNote() {
+  const t = M.episodes.filter(e => e.kind === 'rl' || e.kind === 'random');
+  const below = t.filter(e => e.quick < M.uniform_quick).length, testBelow = t.filter(e => e.test < uni.test).length;
+  const g = t.filter(e => e.held_out);
+  let s = `Each dot is one configuration scored on the 64 text windows the searches used; the lines are the best found so far (orange: RL seeds 0–2, blue: random search seed 0). ${below} of ${t.length} final picks beat the uniform split (lower perplexity) on those 64 windows, and ${testBelow} of ${t.length} on the test text.`;
+  if (g.length) s += ` On the 521 held-out windows, ${g.filter(e => e.held_out[0] > 0).length} of ${g.length} were worse than the uniform split, ${g.filter(e => e.held_out[1] > 0).length} of them with the whole 95% interval above zero.`;
+  $('trainNote').textContent = s;
+}
+function drawFoot() {
+  $('foot').innerHTML = `${esc(M.label)}. Every number comes from committed result rows, assembled by <code>scripts/demo_replay.py</code>: ` +
+    M.episodes.map(e => `${esc(e.label)}: ${esc(e.exp_id)} <code>${esc(e.run_id)}</code>, test ${esc(e.test_exp_id)} <code>${esc(e.test_run_id)}</code>`).join('; ') +
+    `; unquantized <code>${esc(M.fp16_test.run_id)}</code>, 4-bit only <code>${esc(M.w4a4_test.run_id)}</code>.` +
+    (hasErr() ? ` Per-layer errors: <code>results/B12.4_table.json</code>. The score rule (error + price × memory) reproduces the exact solver's pick on ${N - M.price_mismatched_blocks} of ${N} layers; the solver picks the other ${M.price_mismatched_blocks} jointly to use the last of the budget.` : '') +
+    ` Allowed options and the policy's inputs are recomputed by stepping the training environment (spending cap ${M.pace_cap}×) through each method's choices.`;
+}
+setModel(D.models[D.models.length - 1].key);
+}
+</script>
+</body>
+</html>
