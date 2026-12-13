@@ -1536,3 +1536,13 @@ def test_b13_policy_replay_reproduces_a_logged_run_exactly_and_records_probabili
     assert err is None and ev.episode == len(log)
     for p in probs.values():
         assert len(p) == 22 and all(abs(sum(x) - 1) < 1e-5 for x in p)
+
+
+def test_reproduce_script_lists_its_steps():
+    import subprocess
+
+    script = str(Path(__file__).resolve().parents[1] / "scripts/reproduce.sh")
+    out = subprocess.run(["bash", script, "--list"], capture_output=True, text=True)
+    assert out.returncode == 0 and "b14.1" in out.stdout and "calibration" in out.stdout
+    bad = subprocess.run(["bash", script, "--rerun", "nope"], capture_output=True)
+    assert bad.returncode == 2
