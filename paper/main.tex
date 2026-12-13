@@ -246,7 +246,7 @@ Table~\ref{tab:grid} and Figure~\ref{fig:grid} (Appendix~\ref{app:grid}) give al
 \label{sec:main}
 
 \begin{table}[t]
-\caption{Searches on the original grid at the 5\% budget (\nBudgetFiveMiB~MiB), WikiText-2 validation perplexity (T4, batch 8). Each search reports its configuration with the lowest validation-subset perplexity, scored once on full validation. ``Evals'': unique configurations evaluated per seed; Figure~\ref{fig:methods} (Appendix~\ref{app:figs}) plots the first rows. $^\dagger$No floor, and earlier PPO and reward settings (Appendix~\ref{app:tuning}). $^*$Seed 0.}
+\caption{Searches on the original grid at the 5\% budget (\nBudgetFiveMiB~MiB), WikiText-2 validation perplexity (T4, batch 8). Each search reports its configuration with the lowest perplexity on the 64-window subset, scored once on full validation. ``Evals'': unique configurations evaluated per seed; Figure~\ref{fig:methods} (Appendix~\ref{app:figs}) plots the first rows. $^\dagger$No floor, and earlier PPO and reward settings (Appendix~\ref{app:tuning}). $^*$Seed 0.}
 \label{tab:main}
 \centering\small
 \setlength{\tabcolsep}{4pt}
@@ -468,7 +468,7 @@ Reward & \multicolumn{3}{l}{$10(\log\mathrm{PPL}_{\text{ref}}-\log\mathrm{PPL})$
 Unique evaluations & \nRlEvals & \nRlVtwoEvals{} (tuned: $\le$400 episodes) & \nRlThreeEvals \\
 PPO & \multicolumn{3}{l}{MaskablePPO; one update per 2 episodes (44 steps), minibatch 22, 6 epochs, $\gamma=1$, $\lambda=0.95$,} \\
 & \multicolumn{3}{l}{entropy 0.01, learning rate $5\times10^{-4}$} \\
-Selection & \multicolumn{3}{l}{lowest validation-subset perplexity, then scored once on full validation} \\
+Selection & \multicolumn{3}{l}{lowest perplexity on the 64-window subset, then scored once on full validation} \\
 \bottomrule
 \end{tabular}
 \end{table}
