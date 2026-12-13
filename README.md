@@ -110,7 +110,7 @@ The default run needs no GPU and takes under a minute. It recomputes every numbe
 
 ### Demo
 
-Live: <https://rlq-allocation-replay.stephxu700296.chatgpt.site/>. `docs/demo/replay.html` is an interactive replay of how each method spends the FP16 budget, layer by layer, for TinyLlama 1.1B and Qwen2.5-7B. At every layer it shows the options that layer had, what each costs in memory, which ones the budget blocked, and the option the method picked; for the TinyLlama RL policy it also shows the policy's own probability for each option, recovered by replaying its training exactly (B13.1). It is one self-contained page that opens in any browser, rebuilt from committed rows by `scripts/demo_replay.py`.
+Interactive demo website (in place of a demo video): <https://rlq-allocation-replay.stephxu700296.chatgpt.site/>. `docs/demo/replay.html` is an interactive replay of how each method spends the FP16 budget, layer by layer, for TinyLlama 1.1B and Qwen2.5-7B. At every layer it shows the options that layer had, what each costs in memory, which ones the budget blocked, and the option the method picked; for the TinyLlama RL policy it also shows the policy's own probability for each option, recovered by replaying its training exactly (B13.1). It is one self-contained page that opens in any browser, rebuilt from committed rows by `scripts/demo_replay.py`.
 
 ## Quickstart
 
