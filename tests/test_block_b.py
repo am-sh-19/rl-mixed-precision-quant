@@ -1484,6 +1484,10 @@ def test_demo_replay_rebuilds_committed_allocations_and_matches_registry():
             assert abs(sum(o["p"] for o in s["options"]) - 1) < 1e-5 and s["options"][s["chosen"]]["p"] > 0
     q = {e["key"]: e["test"] for e in qwen["episodes"]}
     assert [round(q[k], 3) for k in ("uniform", "rl0", "rl1", "rl2")] == [9.673, 9.658, 9.65, 9.665]
+    # B14.1: 7B held-out gaps against the uniform split, on the 448 windows outside the quick slice
+    qe = {e["key"]: e for e in qwen["episodes"]}
+    assert qwen["held_out_windows"] == 448 and qe["uniform"]["held_out"] is None
+    assert [round(100 * x, 2) for x in qe["rl0"]["held_out"]] == [-0.14, -0.34, 0.06]
 
 
 def test_b13_policy_replay_reproduces_a_logged_run_exactly_and_records_probabilities():

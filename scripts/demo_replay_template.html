@@ -136,7 +136,7 @@ code{font-size:13px;overflow-wrap:anywhere}
   <p class="note" id="endNote"></p>
   <div class="bars" id="testBars"></div>
   <div id="gapBox">
-    <h2 style="font-size:17px;margin-top:24px">Compared with the uniform split, on 521 held-out text windows no method was tuned on</h2>
+    <h2 style="font-size:17px;margin-top:24px">Compared with the uniform split, on <span id="heldN"></span> held-out text windows no method was tuned on</h2>
     <p class="note">Each bar shows how much higher the method's perplexity is than the uniform split's (right is worse); the line through it is the 95% interval. An interval that crosses zero means no measurable difference.</p>
     <div class="bars" id="gapBars"></div>
   </div>
@@ -328,7 +328,8 @@ function drawEnd() {
   $('gapBox').hidden = !g.length;
   $('gapMissing').textContent = g.length ? '' : `No per-window losses are available for ${M.label} yet, so these test scores have no interval: whether the gaps above are larger than the measurement noise is not yet known.`;
   if (!g.length) return;
-  const m = Math.max(...g.map(e => e.held_out[2])) * 1.1, mn = Math.min(0, ...g.map(e => e.held_out[1])) * 1.1;
+  $('heldN').textContent = M.held_out_windows;
+  const m = Math.max(0, ...g.map(e => e.held_out[2])) * 1.1, mn = Math.min(0, ...g.map(e => e.held_out[1])) * 1.1;
   const x = v => 100 * (v - mn) / (m - mn);
   $('gapBars').innerHTML = g.map(e => { const [v, a, b] = e.held_out; return `<div class="row"><span>${esc(e.label)}</span>
     <span class="track"><span class="zero" style="left:${x(0)}%"></span><span class="seg main" style="left:${x(Math.min(0, v))}%;width:${x(Math.abs(v)) - x(0)}%;top:4px;bottom:4px"></span>
@@ -360,7 +361,7 @@ function drawTrainNote() {
   const below = t.filter(e => e.quick < M.uniform_quick).length, testBelow = t.filter(e => e.test < uni.test).length;
   const g = t.filter(e => e.held_out);
   let s = `Each dot is one configuration scored on the 64 text windows the searches used; the lines are the best found so far (orange: RL seeds 0–2, blue: random search seed 0). ${below} of ${t.length} final picks beat the uniform split (lower perplexity) on those 64 windows, and ${testBelow} of ${t.length} on the test text.`;
-  if (g.length) s += ` On the 521 held-out windows, ${g.filter(e => e.held_out[0] > 0).length} of ${g.length} were worse than the uniform split, ${g.filter(e => e.held_out[1] > 0).length} of them with the whole 95% interval above zero.`;
+  if (g.length) s += ` On the ${M.held_out_windows} held-out windows, ${g.filter(e => e.held_out[0] < 0).length} of ${g.length} beat the uniform split (${g.filter(e => e.held_out[2] < 0).length} with the whole 95% interval below zero) and ${g.filter(e => e.held_out[0] > 0).length} were worse (${g.filter(e => e.held_out[1] > 0).length} with the whole interval above zero).`;
   $('trainNote').textContent = s;
 }
 function drawFoot() {

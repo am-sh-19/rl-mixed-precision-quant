@@ -80,7 +80,7 @@ MODELS = [
         "training": {"rl0": "B11.2-03", "rl1": "B11.2-04", "rl2": "B11.2-05", "rand0": "B11.2-06"},
         "err_table": None,
         "policy_probs": False,
-        "window_files": (),
+        "window_files": ("B14.1.jsonl",),
     },
 ]
 
@@ -292,6 +292,7 @@ def build_model(m: dict, rows: dict, tests: dict, results: Path) -> dict:
         "budget_mib": budget / MIB,
         "half": "BF16" if spec.dtype == "bfloat16" else "FP16",
         "uniform_evals": rows[uni]["n_configs_evaluated"],
+        "held_out_windows": len(window_losses(windows[uni])) if uni in windows else None,
         "price_per_mib": None if lam is None else lam * MIB,
         "price_mismatched_blocks": mismatched,
         "pace_cap": PACE_CAP,
