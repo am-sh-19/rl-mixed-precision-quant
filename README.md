@@ -2,15 +2,15 @@
 
 MIT 6.5940 (TinyML and Efficient Deep Learning) final project. Team Quantum Waiters: Steph Xu, Amar Shah, Taylor Pearlman.
 
-TinyLlama 1.1B is quantized to 4-bit weights and activations (W4A4): the 154 decoder-block linears, by fake quantization (no kernel, so no deployed memory or latency numbers); embeddings, `lm_head`, attention matmuls and the KV cache stay FP16. A fixed FP16 exception budget, 5% or 10% of W4A4 weight memory, protects salient weight channels and activation outliers. A reinforcement-learning policy decides how to split that budget across the 22 decoder blocks. We compare it against static-saliency and random allocations at the same memory cost.
+TinyLlama 1.1B is quantized to 4-bit weights and activations (W4A4): the 154 decoder-block linears, by fake quantization (no kernel, so no deployed memory or latency numbers); embeddings, `lm_head`, attention matmuls and the KV cache stay FP16. A fixed FP16 exception budget, 5% or 10% of W4A4 weight memory, protects salient weight channels and activation outliers. A reinforcement-learning policy decides how to split that budget across the 22 decoder blocks. We compare it against static-saliency and random allocations at the same memory cost. The same protocol is repeated on Qwen2.5-7B at a 2.5% budget.
 
 **Research question:** under a fixed FP16 exception-memory budget, does a joint RL allocation of salient weight channels and activation outliers give lower WikiText-2 perplexity than static-saliency and random allocations?
 
-## Results at a 5% budget: a uniform split beats the RL policy
+## Results: the RL policy does not beat a uniform split
 
-**Short answer to the research question: no, not in this setting.** The RL policy beats random search and static saliency, but a uniform split that spends the same memory, the same fractions in every block, beats it on the test split. A second RL design with finer per-block choices around that uniform split did not beat it either. Every number below is generated from committed result rows by the script named next to each table, and a test fails if the README drifts from them. What each run changed is in `docs/EXPERIMENTS.md` (steps B8 to B10).
+**Short answer to the research question: no, not in this setting.** The RL policy beats random search and static saliency, but a uniform split that spends the same memory, the same fractions in every block, beats it on the test split. A second RL design with finer per-block choices around that uniform split did not beat it either. On Qwen2.5-7B (section 3) RL ties the uniform split on test, and its small gain on held-out validation windows is not established. Every number below is generated from committed result rows by the script named next to each table, and a test fails if the README drifts from them. What each run changed is in `docs/EXPERIMENTS.md` (steps B8 to B14).
 
-**Protocol.** RL and random search each evaluate 300 distinct configurations per run (three runs, one seed each); the uniform split is a deterministic sweep of 21. Every method keeps its best configuration on a quick slice of the validation split (its first 64 windows), reports it on the full validation split, and scores it once on the WikiText-2 test split. All rows come from one software environment on a Colab T4 GPU (batch size 8).
+**Protocol.** RL and random search each evaluate 300 distinct configurations per run (three runs, one seed each); the uniform split is a deterministic sweep of 21. Every method keeps its best configuration on a quick slice of the validation split (its first 64 windows), reports it on the full validation split, and scores it once on the WikiText-2 test split. All TinyLlama rows come from one software environment on a Colab T4 GPU (batch size 8); the Qwen2.5-7B rows in section 3 come from one environment on an L4 (batch size 4).
 
 ### 1. RL against random search and a uniform split of the same memory
 
@@ -88,7 +88,40 @@ Rows (`run_id`; the validation row each test row scores is in its `selected_from
 - **What would change it.** Either a less noisy reward, or evidence that a better per-block allocation exists in this grid at all; B10 cannot separate the two. Step B12 in `docs/EXPERIMENTS.md` proposes a test of the first.
 - **Why no greedy search baseline.** Greedy search over measured perplexity needs one full-model evaluation per block per option before it can make a single move. For models above 6B parameters, the scale this project targets, each of those evaluations would be expensive. This project studies settings in which full-model evaluations are scarce.
 
-**Limits.** Quantization is simulated (fake quantization), so there are no deployed memory or latency numbers. The activation exceptions are chosen per token at runtime, which adds a step at inference. TinyLlama 1.1B stands in for larger models because of compute limits. The searched methods use only three seeds.
+### 3. Qwen2.5-7B at a 2.5% budget
+
+Section 2 is repeated on Qwen2.5-7B in BF16, its native precision, on a Colab L4 GPU (batch size 4). The uniform split that fills a 2.5% budget sets the centre of a 3 x 3 grid. RL, with the section 1 settings unchanged, and random search each add 150 evaluations per seed, over three seeds. Test was scored once per configuration. A single test score has no interval, so the seven validation picks (the uniform split and six searched picks) were then rescored with per-window losses (B14.1).
+
+<!-- b11-table:begin (scripts/b11_table.py) -->
+
+| Method | Test perplexity by seed (0 / 1 / 2) | Validation perplexity by seed | Held-out validation windows: perplexity change against the uniform split (positive = worse), 95% interval | BF16 exceptions used (MiB; budget 82.6) | Configurations evaluated per run |
+|---|---|---|---|---|---|
+| Uniform split that fills the budget (same in every block) | 9.673 | 10.295 | (reference) | 81.2 | 11 |
+| RL policy, finer choices per block | 9.658 / 9.650 / 9.665 | 10.280 / 10.269 / 10.260 | -0.14% [-0.34, +0.06] / -0.25% [-0.45, -0.05] / -0.35% [-0.56, -0.13] | 73.9 to 82.2 | 11 + 150 |
+| Random search, same choices per block | 9.661 / 9.683 / 9.691 | 10.266 / 10.287 / 10.292 | -0.28% [-0.48, -0.07] / -0.07% [-0.26, +0.12] / -0.01% [-0.20, +0.18] | 77.4 to 80.8 | 11 + 150 |
+| Static saliency allocation | 9.728 | 10.341 | | 81.7 | 1 (no search) |
+| Uniform W4A4, no exceptions | 56,442 | 54,557 | | 0.0 | 1 (no search) |
+| BF16, no quantization (reference) | 8.962 | 9.617 | | | |
+
+- Test rule, registered before the runs: RL wins if all three seeds score below 9.576 on test (the uniform split's 9.673 minus the larger of 1% and the RL seed spread); the uniform split wins if the best RL seed is at or above 9.673. All three RL seeds are below the uniform split, but none below 9.576, so the result is a **tie**.
+- RL does not separate from random search on test: RL mean 9.658, random mean 9.679; the worst RL seed (9.665) is above the best random seed (9.661).
+- Held-out rule (B14.1), registered after the test scores and before any per-window loss: RL's gain counts only if all three RL intervals lie below zero. 2 of 3 do, so **RL's gain is not established**. For random search, 1 of 3 do.
+- Unlike TinyLlama in section 2, where all six picks were worse on held-out windows, every searched pick has lower held-out perplexity than the uniform split; the largest improvement is -0.35%.
+- The intervals use the 448 validation windows that no search selected on, resampled in blocks of 10 consecutive windows; each B14.1 rescoring reproduced its validation score exactly.
+
+Rows (`run_id`; the validation row each test row scores is in its `selected_from`):
+
+- Uniform split: `578e6c41` (test), `b43bf105` (validation), `3cb85c65` (windows)
+- RL policy: test `28877072`, `855e1e01`, `065a6f5f`; windows `87441c82`, `3b011e5d`, `25715421`
+- Random search: test `b0efc3aa`, `ae9592da`, `6a5639eb`; windows `f1187f9f`, `6b925450`, `f9ec412b`
+- Static saliency `72ff922b`, uniform W4A4 `30bc6502`, BF16 `e0165c1e` (test), `68cb6ff9` (validation)
+- Steps: B11.1 to B11.3 and B14.1 in `docs/EXPERIMENTS.md`
+
+<!-- b11-table:end -->
+
+`scripts/b11_table.py`
+
+**Limits.** Quantization is simulated (fake quantization), so there are no deployed memory or latency numbers. The activation exceptions are chosen per token at runtime, which adds a step at inference. TinyLlama 1.1B stands in for larger models because of compute limits; Qwen2.5-7B was run at one budget only, with 150 search evaluations per run instead of 300. The searched methods use only three seeds.
 
 ## Deadlines
 
